@@ -4,7 +4,7 @@ import datetime
 import re
 import shlex
 import tempfile
-from getpass import getpass
+import typer
 
 from colorama import Fore
 from utils.file_utils import download_file, upload_file, upload_file_with_vars, get_stable_version, remote_download_or_upload
@@ -50,6 +50,29 @@ def _render_redis_config(redis_config: str, config_items: list[tuple[str, str]])
     return redis_config.rstrip() + "\n"
 
 
+def _read_redis_password() -> str:
+    """读取 Redis 密码，仅回显星号。"""
+    typer.echo(Fore.MAGENTA + "请输入Redis密码：", nl=False)
+    password = []
+    try:
+        while True:
+            chars = typer.getchar(echo=False)
+            if chars.startswith(("\x00", "\xe0", "\x1b")):
+                continue
+            for char in chars:
+                if char in ("\r", "\n"):
+                    return "".join(password).strip()
+                if char in ("\b", "\x7f"):
+                    if password:
+                        password.pop()
+                        typer.echo("\b \b", nl=False)
+                elif char.isprintable():
+                    password.append(char)
+                    typer.echo("*", nl=False)
+    finally:
+        typer.echo()
+
+
 def install_redis(client, version=None):
     if not version:
         print_error("未获取到 Redis 版本号，无法继续安装")
@@ -77,10 +100,10 @@ def install_redis(client, version=None):
             data_dir = default_data_dir
         print_info("Redis数据目录: " + data_dir + "\n")
 
-        redis_password = getpass(Fore.MAGENTA + "请输入Redis密码：").strip()
+        redis_password = _read_redis_password()
         while not redis_password:
             print_error("Redis密码不能为空！")
-            redis_password = getpass(Fore.MAGENTA + "请输入Redis密码：").strip()
+            redis_password = _read_redis_password()
         
         print_info("开始安装Redis " + version + "......\n")
 

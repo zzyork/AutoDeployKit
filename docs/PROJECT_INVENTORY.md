@@ -66,8 +66,8 @@
 | NTP、vimrc、SELinux 系统优化 | `server_ops/system_optimize_ops.py` | CLI 菜单已接入 |
 | OpenSSL 升级和 libssl 修复 | `server_ops/openssl_upgrade.py` | CLI 菜单已接入 |
 | Nginx 安装、升级、备份、回滚 | `middleware_ops/nginx_manager.py` | CLI 菜单已接入 |
-| MySQL 安装、升级、备份、回滚 | `middleware_ops/mysql_manager.py` | CLI 菜单已接入 |
-| Redis 安装、备份、回滚 | `middleware_ops/redis_manager.py` | CLI 菜单已接入 |
+| MySQL 安装、升级、备份、回滚 | `middleware_ops/mysql_manager.py` | CLI 菜单已接入；MySQL 8.0 最新版本从 Oracle 官方发布记录查询 |
+| Redis 安装、备份、回滚 | `middleware_ops/redis_manager.py` | CLI 菜单已接入；安装密码输入以星号掩码回显 |
 | RabbitMQ 安装 | `middleware_ops/rabbitmq_manager.py` | CLI 菜单已接入；README 标明升级、备份、回滚尚未接入菜单 |
 | Prometheus 安装 | `monitor_ops/prometheus_monitor.py` | CLI 菜单已接入 |
 | node-exporter 安装 | `monitor_ops/node_exporter.py` | CLI 菜单已接入 |
@@ -102,8 +102,8 @@
 | --- | --- | --- |
 | `middleware_ops/main.py` | 注册中间件菜单 | `operations`、`run` |
 | `middleware_ops/nginx_manager.py` | Nginx 安装、升级、备份、回滚 | `install_nginx`、`upgrade_nginx`、`backup_nginx`、`rollback_nginx`、`list_nginx_backups`、`manage_nginx` |
-| `middleware_ops/mysql_manager.py` | MySQL 安装、升级、备份、回滚 | `install_mysql`、`upgrade_mysql8`、`backup_mysql`、`rollback_mysql`、`list_mysql_backups`、`manage_mysql` |
-| `middleware_ops/redis_manager.py` | Redis 安装、备份、回滚 | `install_redis`、`backup_redis`、`rollback_redis`、`list_redis_backups`、`manage_redis` |
+| `middleware_ops/mysql_manager.py` | MySQL 安装、升级、备份、回滚；仅解析 mysqld 标识的服务端版本，兼容 PATH、常见 RPM 路径和项目默认解压目录；菜单每轮刷新检测 | `get_mysql_server_version`、`install_mysql`、`upgrade_mysql8`、`backup_mysql`、`rollback_mysql`、`list_mysql_backups`、`manage_mysql` |
+| `middleware_ops/redis_manager.py` | Redis 安装、备份、回滚；安装密码输入以星号掩码回显 | `_read_redis_password`、`install_redis`、`backup_redis`、`rollback_redis`、`list_redis_backups`、`manage_redis` |
 | `middleware_ops/rabbitmq_manager.py` | RabbitMQ 安装及版本相关配置 | `install_rabbitmq`、`upgrade_rabbitmq`、`backup_rabbitmq`、`rollback_rabbitmq`、`list_rabbitmq_backups`、`manage_rabbitmq` |
 | `middleware_ops/__init__.py` | 包标识 | 无公开入口 |
 
@@ -194,6 +194,10 @@
 
 ## 变更记录
 
+- 2026-11-04：Redis 安装密码输入复用 Typer 终端读键能力，以星号掩码回显，支持退格并保留空密码重输校验，不新增依赖。
+- 2026-11-04：MySQL 8.0 最新版本查询源由 EL9 RPM 目录改为 Oracle 官方 MySQL 8.0 发布记录页，复用现有版本解析及 `8.0.` 前缀限定，避免 RPM 目录旧响应导致版本滞后。
+- 2026-11-04：收紧 MySQL 版本解析，仅接受 `mysqld Ver` 输出，拒绝相同版本格式的客户端输出；移除菜单全局版本状态，每轮重新检测并明确提示未检测到服务端。
+- 2026-11-04：MySQL 菜单、安装后验证、备份和回滚校验统一读取 `mysqld --version`，避免仅安装客户端时误判服务端已安装；安装后使用用户指定目录下的服务端二进制验证，并检查命令退出状态及版本格式。
 - 2026-11-02：整理九项主机字段，新增 `hostname`、`lan_ip` 并保留 `remark`；共享加载入口强制校验必填项、端口范围和参数格式，错误不回显凭据；同步示例及使用说明。
 - 2026-10-27：明确所有远程操作仅允许分批次通过 SSH 组件执行单条命令，每次检查结果后再继续，禁止拼接或包装执行多条命令；移除不存在且未被 Git 跟踪的 `CLAUDE.md` 清单项。
 - 2026-10-26：在 `hosts.example` 和中英文使用说明中补充可选 `remark="备注内容"` 及引号用法；复用现有解析器忽略未使用字段的行为，备注不进入主机连接配置。

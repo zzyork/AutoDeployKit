@@ -2,11 +2,35 @@ import os
 import json
 import datetime
 import re
+import shlex
 from colorama import Fore
 from utils.file_utils import download_file, upload_file, upload_file_with_vars, get_stable_version, get_eol_date, remote_download_or_upload
 from utils.output import print_info, print_error, print_success, print_warning
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no, menu_choice
+
+def get_mysql_server_version(client, binary=None):
+    """读取本机服务端二进制版本，不依赖客户端、登录凭据或服务运行状态。"""
+    candidates = [binary] if binary else ["mysqld"]
+    for candidate in candidates:
+        output, _, exit_code = run_command(client, f"{shlex.quote(candidate)} --version")
+        match = re.search(r"(?m)^(?:[^\r\n]*/)?mysqld\s+Ver\s+(\d+\.\d+\.\d+)\b", output)
+        if exit_code == 0 and match:
+            return match.group(1)
+    if binary:
+        return ""
+
+    # SSH 的 PATH 不一定包含 sbin 或本项目解压安装的 bin 目录。
+    output, _, _ = run_command(
+        client,
+        "ls -d -- /usr/sbin/mysqld /usr/libexec/mysqld /usr/local/mysql*/bin/mysqld",
+    )
+    for path in output.splitlines():
+        if path.startswith("/"):
+            version = get_mysql_server_version(client, binary=path)
+            if version:
+                return version
+    return ""
 
 def install_mysql(client, version=None):
 
@@ -65,9 +89,11 @@ def install_mysql(client, version=None):
                 break
 
         if cmd_status == 0:
-            current_version, _, _ = run_command(client, r'mysql -V 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-            current_version = current_version.strip() if current_version else ""
-            print_info("\n安装完成！\n当前mysql版本：" + current_version)
+            current_version = get_mysql_server_version(client, binary=install_path + "/bin/mysqld")
+            if not current_version:
+                print_error("无法验证已安装的 MySQL 服务端版本，中止后续配置")
+                return None
+            print_info("\n安装完成！\n当前 MySQL 服务端版本：" + current_version)
             
             if confirm_yes_no("是否自动配置my.cnf文件？", default=False):
                 print_success("正在配置my.cnf文件...")
@@ -180,8 +206,7 @@ def upgrade_mysql8(client, version=None):
     #         break
 
     # if cmd_status == 0:
-    #     current_version, _, _ = run_command(client, r'mysql -V 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-    #     current_version = current_version.strip() if current_version else ""
+    #     current_version = get_mysql_server_version(client)
     #     print_success(f"\n升级已完成！\n当前mysql版本: {current_version}")
     #     print_info("建议在非业务高峰期手动重启mysql")
         
@@ -200,12 +225,10 @@ def backup_mysql(client):
     print_info("开始备份当前mysql安装...")
     
     # 获取当前版本信息
-    output, error, status = run_command(client, r'mysql -V | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-    if status != 0:
-        print_error("无法获取当前mysql版本信息")
+    current_version = get_mysql_server_version(client)
+    if not current_version:
+        print_error("无法获取当前 MySQL 服务端版本信息")
         return None
-    
-    current_version = output.strip() if output else ""
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_dir = f"/data/backups/mysql_backup_{current_version}_{timestamp}"
     
@@ -418,16 +441,15 @@ def rollback_mysql(client):
     
     # 验证回滚
     print_info("验证回滚结果...")
-    output, error, status = run_command(client, r'mysql -V | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-    if status == 0:
-        rolled_back_version = output.strip()
+    rolled_back_version = get_mysql_server_version(client)
+    if rolled_back_version:
         if rolled_back_version == backup_info['version']:
             print_success(f"mysql回滚成功！当前版本: {rolled_back_version}")
             print_info("建议检查配置文件并手动启动mysql服务")
         else:
             print_warning(f"版本不匹配，期望: {backup_info['version']}, 实际: {rolled_back_version}")
     else:
-        print_error("回滚后mysql无法正常启动")
+        print_error("无法验证回滚后的 MySQL 服务端版本")
     
     # 询问是否启动mysql
     if confirm_yes_no("是否启动mysql服务？", default=False):
@@ -468,12 +490,9 @@ def list_mysql_backups(client):
             print(f"{i}. {os.path.basename(backup_dir)} (无信息文件)")
 
 def manage_mysql(client):
-    global current_version, status, lts_version
-    current_version, _, status = run_command(client, r'mysql -V 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-    current_version = current_version.strip() if current_version else ""
     lts_version = ""
     version_status, info = get_stable_version(
-        "https://repo.mysql.com/yum/mysql-8.0-community/el/9/x86_64/", "8.0."
+        "https://docs.oracle.com/cd/E17952_01/mysql-8.0-relnotes-en/index.html", "8.0."
     )
     if version_status == 0:
         lts_version = info
@@ -482,8 +501,9 @@ def manage_mysql(client):
         print_error(info)
         print_warning("未能自动获取 MySQL 8.0 最新版本，请手动指定要安装的版本号")
     while True:
-        print("========== Mysql软件管理 ==========")
-        if status != 0 or not current_version or current_version == "":
+        current_version = get_mysql_server_version(client)
+        print("\n========== Mysql软件管理 ==========")
+        if not current_version:
             if lts_version:
                 print("1. 安装 MySQL 8.0 最新版本")
             print("2. 指定 MySQL 8.0 版本安装")
@@ -508,7 +528,7 @@ def manage_mysql(client):
             else:
                 print("无效选项，请重新输入")
         else:
-            print_success("当前Mysql版本：" + current_version)
+            print_success("当前 MySQL 服务端版本：" + current_version)
             if lts_version:
                 print_info("MySQL 8.0 最新版本为：" + lts_version)
                 print("1. 升级 MySQL 到最新 8.0 版本")
