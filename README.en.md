@@ -39,6 +39,11 @@ Currently wired into the menu:
 - Redis management
 
 - RabbitMQ 安装（RabbitMQ `4.2.0` / Erlang `27.3.4.11`，仅限 `x86_64`）
+- Elasticsearch 7 单节点管理：安装指定 `7.x.y` 正式版本或查询官方 ES 7 最新稳定版，检查环境、查看状态与健康、启动和查看日志。
+
+执行 `python cli.py middleware_ops <主机组或主机>` 后选择 `5. Elasticsearch管理`。最新版从 Elastic 官方 7.17 发布记录查询，失败时可返回手动指定，不静默使用旧版本。ES 7 是历史系列，最新正式版本不代表仍在维护。仅适配 Linux x86_64 tar.gz、自带 JDK 和运行中的 systemd；需要 root/sudo、预检查列出的命令及本机/目标机相应的官方站点 HTTPS 访问能力，不自动安装依赖。所选版本与系统兼容性需另行核对，尚未进行真实服务器安装验证。
+
+安装逐项询问目录、集群/节点名、HTTP 端口、堆内存和启动选项，预览后可以修改或取消。默认仅本机访问；内网或所有 IPv4 HTTP 监听需明确确认访问限制，不配置认证/TLS。传输接口固定回环地址及 9300 端口，不自动修改防火墙、SELinux 或 Swap。已有服务/目标目录、符号链接和相互包含的目录会阻止新装。安装校验 SHA-512，必要时将 vm.max_map_count 调至 262144，GC/崩溃日志和堆转储放入日志目录，失败保留现场。启动与开机自启另行确认；管理本功能创建的实例，多主机逐台部署独立单节点。
 
 RabbitMQ 支持 CentOS / CentOS Stream、RHEL、Oracle Linux 7/8/9，Rocky Linux、AlmaLinux 8/9，Anolis OS、OpenCloudOS 7/8，Alibaba Cloud Linux 2/3，openEuler `22.03` 和 HCE `2.0`。Anolis OS、OpenCloudOS 按对应 el7/el8 安装，Alibaba Cloud Linux 2/3 分别按 el7/el8 安装；新增适配依据官方用户态兼容说明，尚未逐个版本进行真实服务器安装验证。软件源需提供安装依赖，完整服务配置需要运行中的 systemd。
 
@@ -98,7 +103,8 @@ Anolis OS 23、Alibaba Cloud Linux 4、OpenCloudOS 9、EL 10、Debian/Ubuntu 和
 │  ├─ nginx_manager.py
 │  ├─ mysql_manager.py
 │  ├─ redis_manager.py
-│  └─ rabbitmq_manager.py      # Present but not enabled in menu
+│  ├─ rabbitmq_manager.py      # Installation enabled in menu
+│  └─ elasticsearch_manager.py # Elasticsearch 7 single-node management
 ├─ software_ops/
 │  ├─ main.py
 │  ├─ docker_manager.py

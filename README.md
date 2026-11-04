@@ -24,6 +24,7 @@
 - MySQL 管理
 - Redis 管理
 - RabbitMQ 安装（RabbitMQ `4.2.0` / Erlang `27.3.4.11`，仅支持 `x86_64`）
+- Elasticsearch 7 单节点管理：安装指定完整正式版本、安装 ES 7 最新稳定版、环境检查、服务与集群健康查看、启动和日志查看
 
 RabbitMQ 的升级、备份和回滚尚未接入 CLI。
 
@@ -41,6 +42,14 @@ RabbitMQ 安装支持以下 `x86_64` 系统：
 Anolis OS、Alibaba Cloud Linux 和 OpenCloudOS 按官方用户态兼容说明接入，尚未逐个版本进行真实服务器安装验证。目标软件源需能提供安装依赖，完整服务配置需要运行中的 systemd。Anolis OS 23、Alibaba Cloud Linux 4、OpenCloudOS 9、EL 10、Debian/Ubuntu 及 ARM 暂未适配；不会仅凭 `ID_LIKE` 放行衍生版。
 
 当前固定安装的 RabbitMQ 4.2 系列社区支持已于 2026-07-31 结束；EL7 使用官方一次性 Erlang RPM，部署前请评估版本维护状态。
+
+Elasticsearch 使用方式：执行 `python cli.py middleware_ops <主机组或主机>`，选择 `5. Elasticsearch管理`，再选择“安装指定版本”或“安装 ES 7 最新稳定版”。指定版本需填写完整 `7.x.y` 正式版本号；最新版从 Elastic 官方 7.17 发布记录查询，查询失败时可返回选择指定版本，不会静默使用旧版本。ES 7 属于历史系列，最高正式版本不代表仍在维护。
+
+Elasticsearch 安装面向 Linux `x86_64`、运行中的 systemd 和具备 root/sudo 权限的环境；目标机需已有安装提示检查的命令（包括 wget、curl、tar、sha512sum、ip、ss、runuser），本机需能通过 HTTPS 读取官方发布记录及摘要文件，目标机需能访问官方安装包下载站。使用 tar.gz 自带 JDK，不自动安装依赖或修改全局 Java 环境；所选版本与系统兼容性需按 Elastic 支持范围核对，尚未进行真实服务器安装验证。
+
+安装交互支持修改安装、数据、日志目录，集群与节点名称，HTTP 端口、JVM 堆内存、访问范围及启动选项。默认 HTTP 仅本机访问，传输端口固定 `9300` 且仅绑定回环地址；选择内网 IP 或所有 IPv4 网卡时，需要明确确认已限制访问来源。当前不配置认证或 TLS，不自动开放防火墙、关闭 SELinux 或 Swap。写入前展示配置并可返回编辑，启动与开机自启另行确认。
+
+Elasticsearch 新装拒绝已有服务、已有目标目录及符号链接路径，数据与日志目录须为新路径，三类目录不能相互包含。路径仅支持英文、数字、下划线、点、横线和斜线。下载后校验官方 SHA-512；不足时将 `vm.max_map_count` 调至 `262144`，保持更高现有值。GC、崩溃日志与堆转储放在日志目录。失败时保留现场，不自动删除、停止、覆盖已有安装或回滚；状态、启动及应用日志读取面向本功能创建的实例，其他实例可查看 journal 日志。多主机部署会逐台创建独立单节点，不会组成集群。
 
 ### 3. 软件管理 `software_ops`
 

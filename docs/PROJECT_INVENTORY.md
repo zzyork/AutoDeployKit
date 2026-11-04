@@ -16,7 +16,7 @@
 
 | 目录 | 类型 | 用途 |
 | --- | --- | --- |
-| `middleware_ops/` | Python 模块 | Nginx、MySQL、Redis、RabbitMQ 中间件管理 |
+| `middleware_ops/` | Python 模块 | Nginx、MySQL、Redis、RabbitMQ、Elasticsearch 中间件管理 |
 | `monitor_ops/` | Python 模块 | Prometheus、各类 exporter 监控安装 |
 | `server_check/` | Python 模块和数据目录 | CLI 服务器巡检、配置和报告输出 |
 | `server_ops/` | Python 模块 | 服务器初始化、系统配置和 OpenSSL 管理 |
@@ -69,6 +69,7 @@
 | MySQL 安装、升级、备份、回滚 | `middleware_ops/mysql_manager.py` | CLI 菜单已接入；MySQL 8.0 最新版本从 Oracle 官方发布记录查询 |
 | Redis 安装、备份、回滚 | `middleware_ops/redis_manager.py` | CLI 菜单已接入；安装密码输入以星号掩码回显 |
 | RabbitMQ 安装 | `middleware_ops/rabbitmq_manager.py` | CLI 菜单已接入；支持现有 EL7/8/9、指定 openEuler/HCE 及新增 Anolis OS/OpenCloudOS 7/8、Alibaba Cloud Linux 2/3 的 x86_64 安装路径；升级、备份、回滚尚未接入菜单 |
+| Elasticsearch 7 单节点管理 | `middleware_ops/elasticsearch_manager.py` | CLI 菜单已接入；指定完整正式版本或查询官方 ES 7 最新版；交互配置、SHA-512 校验、systemd、启动、健康与日志查看；仅 Linux x86_64，真实服务器安装尚未验证 |
 | Prometheus 安装 | `monitor_ops/prometheus_monitor.py` | CLI 菜单已接入 |
 | node-exporter 安装 | `monitor_ops/node_exporter.py` | CLI 菜单已接入 |
 | mysqld-exporter 安装 | `monitor_ops/mysql_exporter.py` | CLI 菜单已接入 |
@@ -105,6 +106,7 @@
 | `middleware_ops/mysql_manager.py` | MySQL 安装、升级、备份、回滚；仅解析 mysqld 标识的服务端版本，兼容 PATH、常见 RPM 路径和项目默认解压目录；菜单每轮刷新检测 | `get_mysql_server_version`、`install_mysql`、`upgrade_mysql8`、`backup_mysql`、`rollback_mysql`、`list_mysql_backups`、`manage_mysql` |
 | `middleware_ops/redis_manager.py` | Redis 安装、备份、回滚；安装密码输入以星号掩码回显 | `_read_redis_password`、`install_redis`、`backup_redis`、`rollback_redis`、`list_redis_backups`、`manage_redis` |
 | `middleware_ops/rabbitmq_manager.py` | RabbitMQ 安装及版本相关配置 | `install_rabbitmq`、`upgrade_rabbitmq`、`backup_rabbitmq`、`rollback_rabbitmq`、`list_rabbitmq_backups`、`manage_rabbitmq` |
+| `middleware_ops/elasticsearch_manager.py` | Elasticsearch 7 指定版本/最新版单节点安装，参数交互预览、环境与路径检查、官方摘要校验、JVM 诊断目录配置、旧版 JVM 兼容、systemd 和实例状态管理；远程命令逐条经过 SSH 组件 | `manage_elasticsearch`、`install_elasticsearch`、`_environment`、`_preflight`、`_render`、`_jvm_options`、`_health` |
 | `middleware_ops/__init__.py` | 包标识 | 无公开入口 |
 
 ### `monitor_ops/`：监控管理
@@ -194,6 +196,7 @@
 
 ## 变更记录
 
+- 2026-11-04：新增 Elasticsearch 7 单节点管理并注册中间件菜单；支持指定完整正式版本和官方 ES 7 最新稳定版查询、配置预览编辑及确认、独立运行用户与目录、SHA-512 校验、JVM 堆与诊断日志配置、systemd 及健康验证；默认回环访问，外部 HTTP 需明确确认网络限制，保留回环传输接口；同步中英文使用说明。完成本地自检与官方版本/摘要读取验证，真实服务器安装尚未验证。
 - 2026-11-04：依据官方用户态兼容说明扩展 RabbitMQ 安装发行版名单，新增 Anolis OS/OpenCloudOS 7/8、Alibaba Cloud Linux 2/3；在 RPM 检查前识别系统并处理识别失败，确认提示展示系统与 RPM 系列；使用 ncurses-libs，并由 yum/dnf 安装已校验的本地 Erlang RPM 及其声明依赖；同步两份使用说明及验证边界。
 - 2026-11-04：Redis 安装密码输入复用 Typer 终端读键能力，以星号掩码回显，支持退格并保留空密码重输校验，不新增依赖。
 - 2026-11-04：MySQL 8.0 最新版本查询源由 EL9 RPM 目录改为 Oracle 官方 MySQL 8.0 发布记录页，复用现有版本解析及 `8.0.` 前缀限定，避免 RPM 目录旧响应导致版本滞后。
