@@ -27,6 +27,21 @@
 
 RabbitMQ 的升级、备份和回滚尚未接入 CLI。
 
+RabbitMQ 安装支持以下 `x86_64` 系统：
+
+| 发行版 | 版本 | Erlang RPM 系列 |
+| --- | --- | --- |
+| CentOS / CentOS Stream、RHEL、Oracle Linux | 7、8、9 | 对应 el7、el8、el9 |
+| Rocky Linux、AlmaLinux | 8、9 | 对应 el8、el9 |
+| Anolis OS、OpenCloudOS | 7、8 | 对应 el7、el8 |
+| Alibaba Cloud Linux | 2、3 | 分别为 el7、el8 |
+| openEuler | `VERSION_ID=22.03` | el8 |
+| HCE | `VERSION_ID=2.0` | el8 |
+
+Anolis OS、Alibaba Cloud Linux 和 OpenCloudOS 按官方用户态兼容说明接入，尚未逐个版本进行真实服务器安装验证。目标软件源需能提供安装依赖，完整服务配置需要运行中的 systemd。Anolis OS 23、Alibaba Cloud Linux 4、OpenCloudOS 9、EL 10、Debian/Ubuntu 及 ARM 暂未适配；不会仅凭 `ID_LIKE` 放行衍生版。
+
+当前固定安装的 RabbitMQ 4.2 系列社区支持已于 2026-07-31 结束；EL7 使用官方一次性 Erlang RPM，部署前请评估版本维护状态。
+
 ### 3. 软件管理 `software_ops`
 
 - Docker 管理

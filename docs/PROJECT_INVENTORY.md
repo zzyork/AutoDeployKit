@@ -68,7 +68,7 @@
 | Nginx 安装、升级、备份、回滚 | `middleware_ops/nginx_manager.py` | CLI 菜单已接入 |
 | MySQL 安装、升级、备份、回滚 | `middleware_ops/mysql_manager.py` | CLI 菜单已接入；MySQL 8.0 最新版本从 Oracle 官方发布记录查询 |
 | Redis 安装、备份、回滚 | `middleware_ops/redis_manager.py` | CLI 菜单已接入；安装密码输入以星号掩码回显 |
-| RabbitMQ 安装 | `middleware_ops/rabbitmq_manager.py` | CLI 菜单已接入；README 标明升级、备份、回滚尚未接入菜单 |
+| RabbitMQ 安装 | `middleware_ops/rabbitmq_manager.py` | CLI 菜单已接入；支持现有 EL7/8/9、指定 openEuler/HCE 及新增 Anolis OS/OpenCloudOS 7/8、Alibaba Cloud Linux 2/3 的 x86_64 安装路径；升级、备份、回滚尚未接入菜单 |
 | Prometheus 安装 | `monitor_ops/prometheus_monitor.py` | CLI 菜单已接入 |
 | node-exporter 安装 | `monitor_ops/node_exporter.py` | CLI 菜单已接入 |
 | mysqld-exporter 安装 | `monitor_ops/mysql_exporter.py` | CLI 菜单已接入 |
@@ -153,7 +153,7 @@
 | --- | --- | --- |
 | `utils/ssh_utils.py` | Paramiko 连接、跳板机、命令执行和关闭 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live` |
 | `utils/file_utils.py` | 下载、上传、校验、远端文件比较和版本/EOL 查询 | `download_file`、`upload_file`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
-| `utils/linux_distro.py` | 解析 `/etc/os-release` 和识别发行版系列 | `get_linux_distribution` |
+| `utils/linux_distro.py` | 解析 `/etc/os-release`，按发行版和版本映射 RPM 系列；Anolis OS/OpenCloudOS 7/8 对应 EL7/8，Alibaba Cloud Linux 2/3 对应 EL7/8，不依赖 ID_LIKE 放行 | `_parse_os_release`、`get_linux_distribution` |
 | `utils/software_check.py` | 检查软件是否安装、进程是否运行 | `check_software_started` |
 | `utils/server_utils.py` | IP 地址校验 | `is_valid_ip` |
 | `utils/menu_runner.py` | 多主机菜单循环和操作分发 | `run_menu` |
@@ -194,6 +194,7 @@
 
 ## 变更记录
 
+- 2026-11-04：依据官方用户态兼容说明扩展 RabbitMQ 安装发行版名单，新增 Anolis OS/OpenCloudOS 7/8、Alibaba Cloud Linux 2/3；在 RPM 检查前识别系统并处理识别失败，确认提示展示系统与 RPM 系列；使用 ncurses-libs，并由 yum/dnf 安装已校验的本地 Erlang RPM 及其声明依赖；同步两份使用说明及验证边界。
 - 2026-11-04：Redis 安装密码输入复用 Typer 终端读键能力，以星号掩码回显，支持退格并保留空密码重输校验，不新增依赖。
 - 2026-11-04：MySQL 8.0 最新版本查询源由 EL9 RPM 目录改为 Oracle 官方 MySQL 8.0 发布记录页，复用现有版本解析及 `8.0.` 前缀限定，避免 RPM 目录旧响应导致版本滞后。
 - 2026-11-04：收紧 MySQL 版本解析，仅接受 `mysqld Ver` 输出，拒绝相同版本格式的客户端输出；移除菜单全局版本状态，每轮重新检测并明确提示未检测到服务端。

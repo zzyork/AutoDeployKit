@@ -38,7 +38,11 @@ Currently wired into the menu:
 - MySQL management
 - Redis management
 
-> Although `rabbitmq_manager.py` exists in the repository, it is not registered in `middleware_ops/main.py`, so it is not currently available from the CLI menu.
+- RabbitMQ 安装（RabbitMQ `4.2.0` / Erlang `27.3.4.11`，仅限 `x86_64`）
+
+RabbitMQ 支持 CentOS / CentOS Stream、RHEL、Oracle Linux 7/8/9，Rocky Linux、AlmaLinux 8/9，Anolis OS、OpenCloudOS 7/8，Alibaba Cloud Linux 2/3，openEuler `22.03` 和 HCE `2.0`。Anolis OS、OpenCloudOS 按对应 el7/el8 安装，Alibaba Cloud Linux 2/3 分别按 el7/el8 安装；新增适配依据官方用户态兼容说明，尚未逐个版本进行真实服务器安装验证。软件源需提供安装依赖，完整服务配置需要运行中的 systemd。
+
+Anolis OS 23、Alibaba Cloud Linux 4、OpenCloudOS 9、EL 10、Debian/Ubuntu 和 ARM 暂未适配。RabbitMQ 升级、备份和回滚尚未接入 CLI。固定安装的 RabbitMQ 4.2 系列社区支持已于 2026-07-31 结束。
 
 ### 3. Software Management `software_ops`
 

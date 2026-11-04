@@ -25,9 +25,16 @@ def _parse_os_release(content):
     version_id = values.get("VERSION_ID", "")
     major = version_id.split(".", 1)[0]
     el_series = None
-    # ponytail: 这里只列已知的 RPM 包系列；其他衍生版/版本需单独验证后再扩展。
+    # ponytail: 仅按明确的用户态兼容关系映射；ID_LIKE 不代表二进制兼容。
+    # Anolis: https://openanolis.cn/anolisos
+    # OpenCloudOS: https://docs.opencloudos.org/faq/
+    # Alibaba Cloud Linux: https://www.alibabacloud.com/help/en/ecs/user-guide/alibaba-cloud-linux
     if distro_id in ("centos", "rhel", "rocky", "almalinux", "ol") and major in ("7", "8", "9"):
         el_series = major
+    elif distro_id in ("anolis", "opencloudos") and major in ("7", "8"):
+        el_series = major
+    elif distro_id == "alinux" and major in ("2", "3"):
+        el_series = {"2": "7", "3": "8"}[major]
     elif (distro_id, version_id) in (("openeuler", "22.03"), ("hce", "2.0")):
         el_series = "8"
 

@@ -41,6 +41,12 @@ def install_rabbitmq(client, version=None):
     if version is not None and version != RABBITMQ_VERSION:
         print_error("当前通用二进制安装仅支持 RabbitMQ " + RABBITMQ_VERSION)
         return
+    try:
+        distribution = get_linux_distribution(client)
+    except (RuntimeError, ValueError) as exc:
+        print_error(str(exc))
+        return
+    el_version = distribution["el_series"]
     install_path = "/usr/local/rabbitmq_server4.2"
     profile_path = "/etc/profile.d/rabbitmq.sh"
     service_path = "/etc/systemd/system/rabbitmq-server.service"
@@ -63,7 +69,6 @@ def install_rabbitmq(client, version=None):
         if status != 1:
             print_error("安装目标已存在或无法检查，不会覆盖：" + path + " " + error)
             return
-    el_version = get_linux_distribution(client)["el_series"]
     arch, error, status = run_command(client, "uname -m")
     if status != 0 or arch != "x86_64":
         print_error("当前已核验的 Erlang RPM 仅支持 x86_64：" + (error or arch))
@@ -96,15 +101,16 @@ def install_rabbitmq(client, version=None):
     rabbitmq_package = f"rabbitmq-server-generic-unix-{RABBITMQ_VERSION}.tar.xz"
     print_warning("RabbitMQ 4.2 社区支持已于 2026-07-31 结束。")
     if el_version == "7":
-        print_warning("CentOS/RHEL 7 已结束支持，使用官方一次性 el7 Erlang RPM")
+        print_warning("EL7 兼容系统使用官方一次性 Erlang RPM；CentOS/RHEL 7 常规支持已结束。")
     print_info(
+        f"目标系统：{distribution['pretty_name']}（使用 el{el_version} Erlang RPM）。\n"
         f"将安装 RabbitMQ {RABBITMQ_VERSION} 到 {install_path}，"
         f"{'安装 Erlang ' + ERLANG_VERSION if install_erlang else '复用 Erlang ' + current_erlang}，"
         f"并写入 {profile_path}。"
     )
     if not confirm_yes_no("是否确认以上安装操作？", default=False):
         return
-    for command in (f"{package_manager} -y install socat ncurses-compat-libs wget xz", "mkdir -p /usr/local/src"):
+    for command in (f"{package_manager} -y install socat ncurses-libs wget xz", "mkdir -p /usr/local/src"):
         output, status = run_command_live(client, command)
         if status != 0:
             print_error("安装准备失败：" + (output or command))
@@ -130,7 +136,7 @@ def install_rabbitmq(client, version=None):
             print_error("安装包 SHA256 校验失败，不会安装或解压：" + filename + " " + error)
             return
     if install_erlang:
-        output, status = run_command_live(client, "rpm -ivh /usr/local/src/" + erlang_package)
+        output, status = run_command_live(client, f"{package_manager} -y install /usr/local/src/" + erlang_package)
         if status != 0:
             print_error("Erlang RPM 安装失败：" + output)
             return
