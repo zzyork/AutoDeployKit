@@ -13,8 +13,11 @@
 - 配置 firewalld / SELinux
 - 内核参数调优
 - 磁盘分区与挂载
+- 检查物理/虚拟磁盘的块设备、文件系统空间及 SMART 健康信息
 - 系统优化
 - OpenSSL 管理
+
+磁盘状态检查在 `server_ops` 菜单选择“检查物理/虚拟磁盘状态”；目标机需具备 `lsblk`、`df` 和 `smartctl`。虚拟磁盘或 RAID 控制器可能无法提供 SMART 信息，此时需通过宿主机或控制器工具检查物理磁盘。
 
 ### 2. 中间件管理 `middleware_ops`
 

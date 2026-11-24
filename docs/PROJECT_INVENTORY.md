@@ -63,6 +63,7 @@
 | firewalld/SELinux 管理 | `server_ops/firewall_ops.py` | CLI 菜单已接入 |
 | 内核 limits/sysctl 调优 | `server_ops/kernel_optimize_ops.py` | CLI 菜单已接入 |
 | 磁盘分区、LVM 和挂载 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入；具有破坏性 |
+| 物理/虚拟磁盘状态 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入；只读查看块设备、空间和可用的 SMART 状态 |
 | NTP、vimrc、SELinux 系统优化 | `server_ops/system_optimize_ops.py` | CLI 菜单已接入 |
 | OpenSSL 升级和 libssl 修复 | `server_ops/openssl_upgrade.py` | CLI 菜单已接入 |
 | Nginx 安装、升级、备份、回滚 | `middleware_ops/nginx_manager.py` | CLI 菜单已接入 |
@@ -92,7 +93,7 @@
 | `server_ops/pkg_ops.py` | 基础依赖、软件包和 DNF 仓库操作 | `manage_packages`、`manage_dnf_repos`、`list_dnf_repos`、`add_dnf_repo`、`modify_dnf_repo_url`、`delete_dnf_repo` |
 | `server_ops/firewall_ops.py` | firewalld 规则和 SELinux 操作 | `manage_firewall_selinux`、`manage_firewalld`、`list_rules`、`add_rules`、`delete_rules` |
 | `server_ops/kernel_optimize_ops.py` | limits、sysctl 检查和调优 | `check_and_optimize_limits`、`check_and_optimize_sysctl`、`kernel_optimize` |
-| `server_ops/disk_partition_ops.py` | 分区、LVM、挂载和磁盘占用检查 | `list_unmounted_disks`、`create_lvm_and_mount`、`manage_disk_partition` |
+| `server_ops/disk_partition_ops.py` | 分区、LVM、挂载、磁盘占用和状态检查 | `check_disk_status`、`list_unmounted_disks`、`create_lvm_and_mount`、`manage_disk_partition` |
 | `server_ops/system_optimize_ops.py` | NTP、vimrc、SELinux 优化 | `configure_ntpdate`、`optimize_vimrc`、`disable_selinux`、`manage_system_optimize` |
 | `server_ops/openssl_upgrade.py` | OpenSSL 1.1/3 升级和运行库修复 | `upgrade_openssl_1_1_1`、`upgrade_openssl_v3`、`fix_libssl_so3`、`manage_ssl` |
 | `server_ops/__init__.py` | 包标识 | 无公开入口 |
@@ -196,6 +197,7 @@
 
 ## 变更记录
 
+- 2026-11-24：服务器初始化菜单新增只读磁盘状态检查，展示块设备、文件系统空间及可用的 SMART 健康信息。
 - 2026-11-04：新增 Elasticsearch 7 单节点管理并注册中间件菜单；支持指定完整正式版本和官方 ES 7 最新稳定版查询、配置预览编辑及确认、独立运行用户与目录、SHA-512 校验、JVM 堆与诊断日志配置、systemd 及健康验证；默认回环访问，外部 HTTP 需明确确认网络限制，保留回环传输接口；同步中英文使用说明。完成本地自检与官方版本/摘要读取验证，真实服务器安装尚未验证。
 - 2026-11-04：依据官方用户态兼容说明扩展 RabbitMQ 安装发行版名单，新增 Anolis OS/OpenCloudOS 7/8、Alibaba Cloud Linux 2/3；在 RPM 检查前识别系统并处理识别失败，确认提示展示系统与 RPM 系列；使用 ncurses-libs，并由 yum/dnf 安装已校验的本地 Erlang RPM 及其声明依赖；同步两份使用说明及验证边界。
 - 2026-11-04：Redis 安装密码输入复用 Typer 终端读键能力，以星号掩码回显，支持退格并保留空密码重输校验，不新增依赖。

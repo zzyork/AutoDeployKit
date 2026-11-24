@@ -10,6 +10,40 @@ VG_NAME = "vg_data"
 LV_NAME = "lv_data"
 
 
+def check_disk_status(client):
+    """只读查看块设备、文件系统空间及可访问的 SMART 健康信息。"""
+    for title, command in (
+        ("块设备及挂载", "lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT"),
+        ("文件系统空间", "df -hT"),
+    ):
+        print_info(title)
+        output, error, status = run_command(client, command)
+        if status == 0:
+            print(output or "无数据")
+        else:
+            print_warning(f"获取失败：{error or output or f'退出码 {status}'}")
+
+    output, error, status = run_command(client, "lsblk -dn -o NAME,TYPE")
+    if status != 0:
+        print_warning(f"无法获取磁盘列表：{error or output or f'退出码 {status}'}")
+        return
+    disks = [row[0] for line in output.splitlines() if len(row := line.split()) == 2
+             and row[1] == "disk" and re.fullmatch(r"[A-Za-z0-9_.-]+", row[0])]
+    if not disks:
+        print_warning("未发现可检查的磁盘设备")
+        return
+    print_info("SMART 健康信息（虚拟磁盘或 RAID 控制器可能不支持透传）")
+    for disk in disks:
+        output, error, status = run_command(client, f"smartctl -H {shlex.quote('/dev/' + disk)}")
+        print_info(f"/dev/{disk}")
+        if output:
+            print(output)
+        if error:
+            print_warning(error)
+        if status:
+            print_warning(f"SMART 检查未完全成功，退出码 {status}；可能缺少 smartctl、权限不足或设备不支持")
+
+
 def get_partition_path(disk, partition_number=1):
     """返回 Linux 分区路径，兼容 /dev/sdb1 与 /dev/nvme0n1p1 这两类命名。"""
     disk_name = disk.rsplit("/", 1)[-1]

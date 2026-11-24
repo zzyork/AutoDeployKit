@@ -2,7 +2,7 @@ from .hostname_ops import manage_hostname
 from .pkg_ops import manage_packages
 from .firewall_ops import manage_firewall_selinux
 from .kernel_optimize_ops import kernel_optimize
-from .disk_partition_ops import manage_disk_partition
+from .disk_partition_ops import check_disk_status, manage_disk_partition
 from .system_optimize_ops import manage_system_optimize
 from .openssl_upgrade import manage_ssl
 from utils.menu_runner import run_menu
@@ -16,6 +16,7 @@ operations = {
     "5": ("磁盘分区与挂载", manage_disk_partition),
     "6": ("系统优化", manage_system_optimize),
     "7": ("OpenSSL管理", manage_ssl),
+    "8": ("检查物理/虚拟磁盘状态", check_disk_status),
 }
 
 def run(clients):
