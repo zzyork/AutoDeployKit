@@ -1,6 +1,6 @@
 # AutoDeployKit
 
-一个面向多台 Linux 服务器的 CLI 自动化运维与部署工具，支持服务器初始化、软件部署、监控安装和巡检报告。
+一个 CLI 自动化运维与部署工具，支持多台 Linux 服务器初始化、软件部署、监控安装、巡检报告及云服务管理。
 
 面向 CentOS 7/8/9、Rocky Linux、openEuler 等基于 RPM 的发行版；具体软件的支持范围以安装提示为准。
 
@@ -85,11 +85,58 @@ Elasticsearch 新装拒绝已有服务、已有目标目录及符号链接路径
 - 目标主机具备 root 或 sudo 权限
 - 目标系统建议为 RHEL 系发行版
 
+以上 SSH、权限及目标系统要求适用于服务器模块；云服务管理通过本机 HTTPS API 访问云厂商，无需 `hosts` 或 SSH。
+
 安装项目与依赖：
 
 ```bash
 pip install -e .
 ```
+
+使用云服务管理时，安装官方 DNS SDK 可选依赖：
+
+```bash
+pip install -e ".[cloud]"
+```
+
+## 云服务管理 `cloud_ops`
+
+```bash
+python cli.py cloud_ops
+# 安装后也可使用：autodeploykit cloud_ops
+```
+
+在“云服务管理 → 公网 DNS 解析记录管理”中选择腾讯云 DNSPod、华为云 DNS 或阿里云 DNS，再选择账号下已托管的公网域名。支持查询域名与解析记录、新增记录、修改记录值与 TTL，以及删除记录；腾讯云和阿里云的 MX 优先级也可修改。新增支持 A、AAAA、CNAME、MX、TXT、CAA、SRV 和子域 NS，实际类型、线路、TTL 下限及配额以厂商和套餐限制为准。
+
+仅为所选厂商设置以下环境变量；程序不读取 `.env`，不保存凭据。临时凭据需同时设置对应安全令牌。
+
+| 厂商 | 必填环境变量 | 可选环境变量 |
+| --- | --- | --- |
+| 腾讯云 DNSPod | `TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY` | `TENCENTCLOUD_TOKEN` |
+| 阿里云 DNS | `ALIBABA_CLOUD_ACCESS_KEY_ID`、`ALIBABA_CLOUD_ACCESS_KEY_SECRET` | `ALIBABA_CLOUD_SECURITY_TOKEN` |
+| 华为云 DNS | `HUAWEICLOUD_SDK_AK`、`HUAWEICLOUD_SDK_SK` | `HUAWEICLOUD_SDK_SECURITY_TOKEN`、`HUAWEICLOUD_SDK_REGION`（默认 `cn-north-4`）、`HUAWEICLOUD_SDK_PROJECT_ID`、`HUAWEICLOUD_SDK_ENTERPRISE_PROJECT_ID`（默认 `0`） |
+
+华为云区域项目 ID 应对应所选区域；未设置时由官方 SDK 通过 IAM 自动查询，需要相应查询权限。企业项目 ID 是另一字段：默认仅查询企业项目 `0`，其他企业项目请设置其带连字符的 UUID，菜单会显示当前查询范围；区域项目 ID 不能替代企业项目 ID。国内公网 DNS 按官方说明使用 `cn-north-4`。使用具备目标公网域名列表、记录查询和所需写操作权限的账号。仅查看时可使用只读权限，写操作会受云端权限限制。
+
+PowerShell 配置示例（占位值需通过本机环境或密钥管理工具替换）：
+
+```powershell
+$env:TENCENTCLOUD_SECRET_ID = "<SecretId>"
+$env:TENCENTCLOUD_SECRET_KEY = "<SecretKey>"
+python cli.py cloud_ops
+```
+
+使用注意事项：
+
+- 主机记录可填 `@`、`www`、`*.test`、`_sip._tcp`，或以点结尾且属于当前域名的完整名称。
+- 腾讯云、阿里云每次操作一条记录。华为云每次操作整个记录集：新增或替换值时每行一个，空行结束；修改时首行留空保留全部原值，输入新值则替换全部原值。华为云删除会移除记录集的所有值。
+- 腾讯云新增线路填写名称，默认“默认”；阿里云填写线路代码，默认 `default`；华为云填写线路 ID，默认 `default_view`。修改保留已有主机记录、类型、线路、状态及相关属性；改名、改类型、改线路和启停请在厂商控制台完成。
+- MX：腾讯云、阿里云分别填写邮件服务器与优先级，新增默认 `10`；阿里云范围 `1–50`，腾讯云范围 `0–65535`；华为云每行填写 `10 mail.example.com.`。SRV 格式为 `优先级 权重 端口 目标域名`；CAA 例如 `0 issue "ca.example"`；华为云 TXT 输入未加引号的文本时会自动包裹引号。
+- 新增、修改、删除均先展示目标和内容，再明确确认，默认取消。修改、删除会在写入前复查记录变化；云 API 不提供统一的条件写入能力，请避免同时在其他工具修改同一记录。
+- 系统或锁定记录、SOA、根域 NS，以及关联别名、健康检查或腾讯云 D 监控的记录受到保护。当前不提供域名创建删除、批量变更或自动回滚。
+- 解析数据仅显示在终端，不写入 `output.log`。SDK 错误脱敏后交由项目共享菜单统一报错，结束本次 DNS 操作并返回云服务菜单；缺少 SDK、输入错误和响应字段异常也采用相同的项目处理方式。不将 API 异常作为空查询结果，不为缺失的 TTL、线路或状态补值，也不在 DNS 菜单内重试或降级。写请求不会自动重试，失败或超时后请先查询现状。API 接受请求不代表公网立即生效，需考虑厂商处理和 DNS 缓存。
+
+已通过本地离线自检及官方 SDK 请求模型验证，尚未使用真实云账号联调。
 
 ## CLI 主机清单
 
@@ -145,6 +192,7 @@ python cli.py middleware_ops webservers
 python cli.py software_ops webservers
 python cli.py monitor_ops dbservers
 python cli.py server_check webservers
+python cli.py cloud_ops
 ```
 
 ### 巡检报告

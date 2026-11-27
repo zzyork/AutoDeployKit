@@ -17,6 +17,7 @@
 | 目录 | 类型 | 用途 |
 | --- | --- | --- |
 | `middleware_ops/` | Python 模块 | Nginx、MySQL、Redis、RabbitMQ、Elasticsearch 中间件管理 |
+| `cloud_ops/` | Python 模块 | 云服务管理；腾讯云、华为云、阿里云公网 DNS 解析记录管理 |
 | `monitor_ops/` | Python 模块 | Prometheus、各类 exporter 监控安装 |
 | `server_check/` | Python 模块和数据目录 | CLI 服务器巡检、配置和报告输出 |
 | `server_ops/` | Python 模块 | 服务器初始化、系统配置和 OpenSSL 管理 |
@@ -43,7 +44,8 @@
 
 | 入口 | 调用方式 | 说明 |
 | --- | --- | --- |
-| `cli.py:main` | `python cli.py <module_name> <host_pattern>`；安装后为 `autodeploykit` | 读取本地主机配置，建立 SSH 连接，动态导入 `<module_name>.main` 并调用 `run(clients)` |
+| `cli.py:main` | `python cli.py <module_name> <host_pattern>`；云服务为 `python cli.py cloud_ops`；安装后为 `autodeploykit` | 云服务在主机参数校验和 SSH 连接前分流；服务器模块读取主机配置、建立 SSH 连接并调用 `run(clients)` |
+| `cloud_ops/main.py:run` | `cloud_ops`，无需主机参数 | 云服务菜单；当前接入公网 DNS 解析记录管理 |
 | `server_ops/main.py:run` | `server_ops` | 服务器初始化菜单 |
 | `middleware_ops/main.py:run` | `middleware_ops` | 中间件管理菜单 |
 | `software_ops/main.py:run` | `software_ops` | 软件管理菜单 |
@@ -57,6 +59,7 @@
 
 | 功能 | 首选模块/文件 | 当前状态 |
 | --- | --- | --- |
+| 公网 DNS 解析记录管理 | `cloud_ops/main.py`、`cloud_ops/dns_manager.py`、`cloud_ops/dns_providers.py` | CLI 已接入；通过三家官方 SDK 查询公网域名和记录，新增、修改值与 TTL/MX 优先级、删除；写入预览确认、写前复查、系统记录保护、错误脱敏；华为云按完整记录集操作，真实账号尚未联调 |
 | 主机清单解析和 SSH 连接 | `cli.py`、`utils/ssh_utils.py` | CLI 已接入；校验地址、用户、端口和至少一种认证；保留 `hostname`、`lan_ip`、`remark` 登记信息；VIP 优先连接行为不变 |
 | 主机名设置 | `server_ops/hostname_ops.py` | CLI 菜单已接入 |
 | 软件包和 DNF 仓库管理 | `server_ops/pkg_ops.py` | CLI 菜单已接入 |
@@ -83,6 +86,15 @@
 | Nginx 漏洞检查和报告 | `scripts/check_nginx_cve_2026_42945.py`、`scripts/generate_nginx_vulnerability_report.py` | 独立脚本，不属于 CLI 菜单 |
 
 ## CLI 模块和文件
+
+### `cloud_ops/`：云服务管理
+
+| 文件 | 模块职责 | 关键符号 |
+| --- | --- | --- |
+| `cloud_ops/main.py` | 云服务菜单，不依赖主机清单或 SSH；复用项目共享菜单分发及异常处理 | `operations`、`run` |
+| `cloud_ops/dns_manager.py` | 厂商和公网域名选择、记录展示、常用类型输入校验、变更预览确认、写前复查及系统记录保护；终端输出不落日志 | `manage_dns`、`change_record`、`validate_record`、`full_name`、`_guard` |
+| `cloud_ops/dns_providers.py` | 官方 SDK 的腾讯云 DNSPod、阿里云 DNS、华为云 DNS 适配，域名/记录分页、环境凭据及临时令牌、华为云企业项目范围、腾讯云 D 监控状态、单次写请求和错误脱敏 | `TencentDNS`、`AlibabaDNS`、`HuaweiDNS`、`DNSProvider`、`Zone`、`Record`、`CloudError`、`required_env`、`api_error` |
+| `cloud_ops/__init__.py` | 包标识 | 无公开入口 |
 
 ### `server_ops/`：服务器初始化
 
@@ -159,7 +171,7 @@
 | `utils/linux_distro.py` | 解析 `/etc/os-release`，按发行版和版本映射 RPM 系列；Anolis OS/OpenCloudOS 7/8 对应 EL7/8，Alibaba Cloud Linux 2/3 对应 EL7/8，不依赖 ID_LIKE 放行 | `_parse_os_release`、`get_linux_distribution` |
 | `utils/software_check.py` | 检查软件是否安装、进程是否运行 | `check_software_started` |
 | `utils/server_utils.py` | IP 地址校验 | `is_valid_ip` |
-| `utils/menu_runner.py` | 多主机菜单循环和操作分发 | `run_menu` |
+| `utils/menu_runner.py` | 共享菜单循环、操作分发及异常处理；支持无主机无参调用、逐主机调用和整组调用，`clients=None` 表示无主机操作 | `run_menu` |
 | `utils/choice.py` | 是/否确认和菜单选择 | `confirm_yes_no`、`menu_choice` |
 | `utils/output.py` | CLI 输出缓冲、日志和状态输出 | `buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
 | `utils/__init__.py` | 包标识 | 无公开入口 |
@@ -168,7 +180,7 @@
 
 | 文件或目录 | 用途 |
 | --- | --- |
-| `pyproject.toml` | 项目元数据、依赖、命令入口、打包、ruff 和 mypy 配置 |
+| `pyproject.toml` | 项目元数据、依赖、命令入口、打包、ruff 和 mypy 配置；`cloud` 可选依赖提供三家官方 DNS SDK |
 | `config/docker/` | Docker daemon、service、socket 模板 |
 | `config/linux/` | vimrc、sysctl 和软件源模板 |
 | `config/minio/` | Minio 配置和 systemd service 模板 |
@@ -197,6 +209,9 @@
 
 ## 变更记录
 
+- 2026-11-27：本地调试入口区分服务器管理与云服务管理；云服务启动仅传入 `cloud_ops`，无需选择主机，服务器模块继续使用模块与主机参数。
+- 2026-11-27：云服务入口改为复用 `utils/menu_runner.py` 的项目共享菜单及异常处理，共享菜单增加无主机无参操作支持；移除 DNS 局部失败恢复、缺 SDK 后继续菜单、腾讯云 API 异常转空列表及响应缺失时补写 TTL/线路/状态的策略；SDK 仅捕获官方异常类型作脱敏转换，其余异常直接交由共享菜单处理；同步使用说明及本地自检。
+- 2026-11-27：新增 `cloud_ops` 云服务模块及腾讯云 DNSPod、华为云 DNS、阿里云 DNS 公网解析记录管理，CLI 在读取主机清单和连接 SSH 前分流；支持域名/记录查询、新增、修改记录值与 TTL/MX 优先级、删除，保留厂商线路及状态，华为云按完整记录集操作；环境凭据和临时令牌、分页、变更预览确认、写前复查、系统记录保护、错误脱敏及不落日志输出；增加 `cloud` 官方 SDK 可选依赖并接入打包及工具配置，同步两份公开说明。真实云账号尚未联调。
 - 2026-11-24：服务器初始化菜单新增只读磁盘状态检查，展示块设备、文件系统空间及可用的 SMART 健康信息。
 - 2026-11-04：新增 Elasticsearch 7 单节点管理并注册中间件菜单；支持指定完整正式版本和官方 ES 7 最新稳定版查询、配置预览编辑及确认、独立运行用户与目录、SHA-512 校验、JVM 堆与诊断日志配置、systemd 及健康验证；默认回环访问，外部 HTTP 需明确确认网络限制，保留回环传输接口；同步中英文使用说明。完成本地自检与官方版本/摘要读取验证，真实服务器安装尚未验证。
 - 2026-11-04：依据官方用户态兼容说明扩展 RabbitMQ 安装发行版名单，新增 Anolis OS/OpenCloudOS 7/8、Alibaba Cloud Linux 2/3；在 RPM 检查前识别系统并处理识别失败，确认提示展示系统与 RPM 系列；使用 ncurses-libs，并由 yum/dnf 安装已校验的本地 Erlang RPM 及其声明依赖；同步两份使用说明及验证边界。

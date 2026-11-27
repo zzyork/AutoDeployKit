@@ -15,6 +15,7 @@ The following modules can be invoked directly through `cli.py`:
 - `software_ops`: software management
 - `monitor_ops`: monitoring management
 - `server_check`: server inspection
+- `cloud_ops`：云服务管理，当前包含腾讯云 DNSPod、华为云 DNS、阿里云 DNS 的公网解析记录管理；调用时无需主机参数。
 
 ---
 
@@ -89,6 +90,10 @@ Anolis OS 23、Alibaba Cloud Linux 4、OpenCloudOS 9、EL 10、Debian/Ubuntu 和
 │  ├─ prometheus/
 │  └─ supervisor/
 ├─ packages/                   # Local package cache
+├─ cloud_ops/                  # 云服务管理
+│  ├─ main.py
+│  ├─ dns_manager.py
+│  └─ dns_providers.py
 ├─ server_ops/
 │  ├─ main.py
 │  ├─ hostname_ops.py
@@ -145,6 +150,21 @@ Install the project and dependencies:
 pip install -e .
 ```
 
+云服务管理通过本机 HTTPS API 访问云厂商，无需 `hosts`、SSH 或目标服务器权限。先安装可选依赖，再运行：
+
+```bash
+pip install -e ".[cloud]"
+python cli.py cloud_ops
+```
+
+所选厂商凭据从环境变量读取，不自动加载 `.env`：腾讯云使用 `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY`，阿里云使用 `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`，华为云使用 `HUAWEICLOUD_SDK_AK` / `HUAWEICLOUD_SDK_SK`。临时凭据对应令牌分别为 `TENCENTCLOUD_TOKEN`、`ALIBABA_CLOUD_SECURITY_TOKEN`、`HUAWEICLOUD_SDK_SECURITY_TOKEN`。华为云可设置 `HUAWEICLOUD_SDK_REGION`（默认 `cn-north-4`）及对应的 `HUAWEICLOUD_SDK_PROJECT_ID`，省略项目 ID 时 SDK 需通过 IAM 自动查询。
+
+华为云默认查询企业项目 `0`；其他企业项目需设置 `HUAWEICLOUD_SDK_ENTERPRISE_PROJECT_ID` 为相应 UUID，菜单会显示查询范围。企业项目 ID 与区域项目 ID 不同；国内公网 DNS 按官方说明使用 `cn-north-4`。
+
+菜单支持公网域名和记录查询、新增、修改值与 TTL、删除，以及腾讯云/阿里云 MX 优先级修改。新增支持 A、AAAA、CNAME、MX、TXT、CAA、SRV 和子域 NS。MX 优先级新增默认 `10`，阿里云范围 `1–50`、腾讯云范围 `0–65535`；腾讯云 D 监控关联记录受写保护。主机记录可填 `@`、相对名称或属于当前域名且以点结尾的完整名称；线路按厂商要求填写名称或 ID。账号需要目标域名列表、记录查询及所需写操作权限，具体限制以厂商和套餐为准。
+
+腾讯云和阿里云按单条记录操作，华为云按整个记录集操作，多值每行一个、空行结束；修改时首行留空保留全部原值，填写新值则替换全部，删除移除整组。写入前展示完整内容并确认，默认取消；修改保留主机名、类型、线路、状态和相关属性，写前复查记录变化。系统/锁定记录、SOA、根域 NS、关联别名或健康检查的记录受到保护。当前不提供域名创建删除、批量变更、改名、改类型、改线路或启停。解析数据只在终端显示，不写入 `output.log`。SDK 错误脱敏后交由项目共享菜单统一报错并返回云服务菜单，缺少依赖、输入及响应字段异常也上交共享菜单；DNS 不另设失败恢复或降级，不把 API 异常作为空列表，不为缺失的 TTL、线路或状态补值。写请求不自动重试；失败后先查询现状，公网生效需考虑 DNS 缓存。已完成本地离线与官方 SDK 模型自检，真实云账号尚未联调。详细输入示例见 [中文使用说明](README.md#云服务管理-cloud_ops)。
+
 ---
 
 ## Skills Required for AI Agent Maintenance
@@ -163,7 +183,7 @@ When maintaining this repository with an AI Agent that supports Skills, enable a
 - `architecture-designer`: enable for module boundaries, workflow refactoring, plugin design, or batch operations architecture changes.
 - `writing-plans` / `executing-plans`: enable when a clear specification exists or a larger change needs to be implemented in stages.
 
-The Agent should also follow the project rules in `CLAUDE.md`: read the project instructions first; load `.venv` only when invoking repository modules or workflows; read target SSH configuration from `hosts` before any remote operation; and apply the command policy for read-only, modify/restart, and move/delete/stop/shutdown operations.
+Agent 还应遵守 `AGENTS.md`：先读取项目指令；调用项目模块或流程前加载 `.venv`；操作远程服务器前读取 `hosts` 中的 SSH 配置，并遵守远程命令分级规则。
 
 ---
 
@@ -225,6 +245,7 @@ python cli.py middleware_ops webservers
 python cli.py software_ops webservers
 python cli.py monitor_ops dbservers
 python cli.py server_check webservers
+python cli.py cloud_ops
 ```
 
 ---

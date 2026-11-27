@@ -1,9 +1,12 @@
 # utils/menu_runner.py
 import inspect
-from colorama import Fore, Style
-from utils.output import print_info, print_warning, print_error
+from typing import Optional
 
-def run_menu(title: str, operations: dict, clients: list):
+from colorama import Fore, Style
+
+from utils.output import print_error, print_info, print_warning
+
+def run_menu(title: str, operations: dict, clients: Optional[list] = None):
 
     while True:
         print(Style.BRIGHT + Fore.BLUE + f"\n========== {title}菜单 ==========")
@@ -30,10 +33,13 @@ def run_menu(title: str, operations: dict, clients: list):
         except (TypeError, ValueError):
             params = {}
 
-        # If the operation explicitly asks for the full clients list, call once.
-        if len(params) == 1 and "clients" in params:
+        # 无主机操作与显式接收主机列表的操作均执行一次，复用同一异常处理。
+        if clients is None or (len(params) == 1 and "clients" in params):
             try:
-                func(clients)
+                if clients is None:
+                    func()
+                else:
+                    func(clients)
             except Exception as e:
                 print_error(f"执行失败：{e}")
             continue

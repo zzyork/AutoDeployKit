@@ -17,6 +17,11 @@ dependencies = [
 autodeploykit = "cli:main"
 
 [project.optional-dependencies]
+cloud = [
+    "tencentcloud-sdk-python-dnspod>=3.1.130,<4",
+    "huaweicloudsdkdns>=3.1.224,<4",
+    "alibabacloud_alidns20150109>=4.6.1,<5",
+]
 dev = [
     "ruff>=0.8",
     "mypy>=1.13",
@@ -28,6 +33,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = [
+    "cloud_ops",
     "middleware_ops",
     "monitor_ops",
     "server_check",
@@ -47,6 +53,7 @@ packages = [
 line-length = 100
 target-version = "py39"
 src = [
+    "cloud_ops",
     "middleware_ops",
     "monitor_ops",
     "server_check",
@@ -90,6 +97,7 @@ fixable = ["ALL"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
+    "cloud_ops",
     "middleware_ops",
     "monitor_ops",
     "server_check",
@@ -107,6 +115,7 @@ convention = "pep257"
 python_version = "3.9"
 strict = true
 files = [
+    "cloud_ops",
     "middleware_ops",
     "monitor_ops",
     "server_check",

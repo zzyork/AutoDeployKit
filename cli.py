@@ -125,8 +125,17 @@ def load_hosts(pattern, filename="hosts"):
 def main():
     args = sys.argv[1:]
 
+    if args and args[0] == "cloud_ops":
+        if len(args) != 1:
+            sys.exit("用法: python cli.py cloud_ops（云服务管理不需要主机参数）")
+        from cloud_ops.main import run
+
+        run()
+        return
+
     if len(args) != 2:
         print("用法: python cli.py <module_name> <host_pattern>")
+        print("云服务管理: python cli.py cloud_ops")
         print("示例:")
         print("  python cli.py server_ops webservers")
         print("  python cli.py server_ops 192.168.1.10")
