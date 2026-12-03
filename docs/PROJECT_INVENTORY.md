@@ -68,7 +68,7 @@
 | firewalld/SELinux 管理 | `server_ops/firewall_ops.py` | CLI 菜单已接入 |
 | 内核 limits/sysctl 调优 | `server_ops/kernel_optimize_ops.py` | CLI 菜单已接入 |
 | 磁盘分区、LVM 和挂载 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入；具有破坏性 |
-| 物理/虚拟磁盘状态 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入；只读查看块设备、空间和可用的 SMART 状态 |
+| 物理/虚拟磁盘状态 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入；查看块设备、空间和 SMART 状态；提前提示并跳过 VirtIO 块设备，其他设备先查询 SMART 能力；缺少 smartctl 时展示 DNF/YUM 安装命令并经确认安装 smartmontools，失败则跳过 SMART |
 | NTP、vimrc、SELinux 系统优化 | `server_ops/system_optimize_ops.py` | CLI 菜单已接入 |
 | OpenSSL 升级和 libssl 修复 | `server_ops/openssl_upgrade.py` | CLI 菜单已接入 |
 | Nginx 安装、升级、备份、回滚 | `middleware_ops/nginx_manager.py` | CLI 菜单已接入 |
@@ -211,6 +211,10 @@
 | `config/supervisor/` | `program.ini`、`supervisord.conf`、`supervisord.service` |
 
 ## 变更记录
+
+- 2026-12-03：SMART 健康检查前先提示并跳过 VirtIO 块设备，全部为此类设备时不安装工具；其他设备通过 smartctl 设备信息查询识别明确不支持、类型识别或设备打开失败，提前提示并跳过健康检查，保留健康异常位的后续检查。同步公开说明，未执行远程操作。
+
+- 2026-12-03：磁盘状态检查在遍历设备前统一检测 smartctl；缺失时通过现有 DNF/YUM 安装模式展示 smartmontools 安装命令并默认取消，经确认后尝试安装、验证命令可用再继续。检测异常、取消或安装失败时跳过 SMART，避免逐盘重复报命令不存在；同步使用说明，未执行远程安装。
 
 - 2026-12-03：修复 MySQL 最新版本查询误选 Oracle 内部发布版（如 8.0.50）而生成 404 下载地址的问题；共享版本查询对 MySQL 8.0 发布记录仅接受有正式日期且日期不晚于当前 UTC 日期的条目，排除内部版、未发布版及预发布版，无匹配时明确失败，其他软件查询规则不变。未执行远程安装。
 

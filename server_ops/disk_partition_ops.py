@@ -11,7 +11,7 @@ LV_NAME = "lv_data"
 
 
 def check_disk_status(client):
-    """只读查看块设备、文件系统空间及可访问的 SMART 健康信息。"""
+    """查看磁盘状态；缺少 smartctl 时经确认尝试安装。"""
     for title, command in (
         ("块设备及挂载", "lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT"),
         ("文件系统空间", "df -hT"),
@@ -32,16 +32,62 @@ def check_disk_status(client):
     if not disks:
         print_warning("未发现可检查的磁盘设备")
         return
+    # ponytail: 仅预先排除明确的 VirtIO 块设备；其他设备交给 smartctl 查询能力。
+    for disk in disks:
+        if re.fullmatch(r"vd[a-z]+", disk):
+            print_info(f"/dev/{disk}：VirtIO 虚拟磁盘不提供底层物理盘 SMART，跳过 SMART 检查；请通过宿主机或云平台检查")
+    disks = [disk for disk in disks if not re.fullmatch(r"vd[a-z]+", disk)]
+    if not disks:
+        return
+    output, error, status = run_command(client, "command -v smartctl")
+    if status not in (0, 1):
+        print_warning(f"无法检测 smartctl，跳过 SMART：{error or output or f'退出码 {status}'}")
+        return
+    if status == 1:
+        print_warning("当前服务器缺少 smartctl，需要安装 smartmontools")
+        for manager in ("dnf", "yum"):
+            output, error, status = run_command(client, f"command -v {manager}")
+            if status == 0:
+                break
+            if status != 1:
+                print_warning(f"无法检测 {manager}，跳过 SMART：{error or output or f'退出码 {status}'}")
+                return
+        else:
+            print_warning("未找到 dnf 或 yum，无法安装 smartmontools，跳过 SMART")
+            return
+        command = f"{manager} install -y smartmontools"
+        print_info(f"将在当前服务器安装 smartmontools 及其依赖，使用现有软件源；完整命令：{command}")
+        if not confirm_yes_no("是否执行上述安装命令？", default=False):
+            print_warning("已取消安装，跳过 SMART 检查")
+            return
+        _, status = run_command_live(client, command)
+        if status != 0:
+            print_warning(f"安装 smartmontools 失败，退出码 {status}，跳过 SMART")
+            return
+        output, error, status = run_command(client, "command -v smartctl")
+        if status != 0:
+            print_warning(f"安装后仍无法找到 smartctl，跳过 SMART：{error or output or f'退出码 {status}'}")
+            return
     print_info("SMART 健康信息（虚拟磁盘或 RAID 控制器可能不支持透传）")
     for disk in disks:
-        output, error, status = run_command(client, f"smartctl -H {shlex.quote('/dev/' + disk)}")
         print_info(f"/dev/{disk}")
+        device = shlex.quote('/dev/' + disk)
+        output, error, status = run_command(client, f"smartctl -i {device}")
+        info = output + "\n" + error
+        if re.search(r"SMART support is:\s*(?:Unavailable|Unsupported)|device lacks SMART capability", info, re.IGNORECASE):
+            print_info("设备不支持或未透传 SMART，跳过健康检查；请通过宿主机或控制器检查物理盘")
+            continue
+        # smartctl 位 0/1 表示参数或设备访问失败；健康异常位不能作为“不支持”跳过。
+        if status & 3:
+            print_warning(f"无法确认设备的 SMART 支持情况，跳过健康检查（退出码 {status}）：{error or output}")
+            continue
+        output, error, status = run_command(client, f"smartctl -H {device}")
         if output:
             print(output)
         if error:
             print_warning(error)
         if status:
-            print_warning(f"SMART 检查未完全成功，退出码 {status}；可能缺少 smartctl、权限不足或设备不支持")
+            print_warning(f"SMART 检查未完全成功，退出码 {status}；请结合输出判断健康异常、权限不足或设备不支持")
 
 
 def get_partition_path(disk, partition_number=1):
