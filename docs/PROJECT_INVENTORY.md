@@ -62,7 +62,7 @@
 | --- | --- | --- |
 | 公网 DNS 解析记录管理 | `cloud_ops/main.py`、`cloud_ops/dns_manager.py`、`cloud_ops/dns_providers.py` | CLI 已接入；通过三家官方 SDK 查询公网域名和记录，新增、修改值与 TTL/MX 优先级、删除；写入预览确认、写前复查、系统记录保护、错误脱敏；华为云按完整记录集操作，真实账号尚未联调 |
 | 主机清单解析和 SSH 连接 | `cli.py`、`utils/ssh_utils.py` | CLI 已接入；校验地址、用户、端口和至少一种认证；保留 `hostname`、`lan_ip`、`remark` 登记信息；VIP 优先连接行为不变 |
-| 服务器初始化专项流程 | `docs/workflows/server-init.md`、`AGENTS.md` | Agent 按任务触发读取；覆盖版本检查、保留现有软件源直接升级、工具、安全与调优、可选磁盘/时间/Vim；不等于一键执行入口，不改变现有模块行为 |
+| 服务器初始化专项流程 | `docs/workflows/server-init.md`、`AGENTS.md` | Agent 按任务触发读取；各项修改强制调用内部业务功能，明确菜单/函数映射与当前能力缺口，禁止手工命令兜底；覆盖版本检查、保留现有软件源直接升级、工具、安全与调优、可选磁盘/时间/Vim；不等于一键执行入口，不改变现有模块行为 |
 | 主机名设置 | `server_ops/hostname_ops.py` | CLI 菜单已接入 |
 | 软件包和 DNF 仓库管理 | `server_ops/pkg_ops.py` | CLI 菜单已接入 |
 | firewalld/SELinux 管理 | `server_ops/firewall_ops.py` | CLI 菜单已接入 |
@@ -72,7 +72,7 @@
 | NTP、vimrc、SELinux 系统优化 | `server_ops/system_optimize_ops.py` | CLI 菜单已接入 |
 | OpenSSL 升级和 libssl 修复 | `server_ops/openssl_upgrade.py` | CLI 菜单已接入 |
 | Nginx 安装、升级、备份、回滚 | `middleware_ops/nginx_manager.py` | CLI 菜单已接入 |
-| MySQL 安装、升级、备份、回滚 | `middleware_ops/mysql_manager.py` | CLI 菜单已接入；MySQL 8.0 最新版本从 Oracle 官方发布记录查询 |
+| MySQL 安装、升级、备份、回滚 | `middleware_ops/mysql_manager.py` | CLI 菜单已接入；MySQL 8.0 最新版本从 Oracle 官方发布记录查询，仅接受有已到期正式发布日期的条目，排除内部版与预发布版 |
 | Redis 安装、备份、回滚 | `middleware_ops/redis_manager.py` | CLI 菜单已接入；安装密码输入以星号掩码回显 |
 | RabbitMQ 安装 | `middleware_ops/rabbitmq_manager.py` | CLI 菜单已接入；支持现有 EL7/8/9、指定 openEuler/HCE 及新增 Anolis OS/OpenCloudOS 7/8、Alibaba Cloud Linux 2/3 的 x86_64 安装路径；升级、备份、回滚尚未接入菜单 |
 | Elasticsearch 7 单节点管理 | `middleware_ops/elasticsearch_manager.py` | CLI 菜单已接入；指定完整正式版本或查询官方 ES 7 最新版；交互配置、SHA-512 校验、systemd、启动、健康与日志查看；仅 Linux x86_64，真实服务器安装尚未验证 |
@@ -169,7 +169,7 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `utils/ssh_utils.py` | Paramiko 连接、跳板机、命令执行和关闭 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live` |
-| `utils/file_utils.py` | 下载、上传、校验、远端文件比较和版本/EOL 查询 | `download_file`、`upload_file`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
+| `utils/file_utils.py` | 下载、上传、校验、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `download_file`、`upload_file`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
 | `utils/linux_distro.py` | 解析 `/etc/os-release`，按发行版和版本映射 RPM 系列；Anolis OS/OpenCloudOS 7/8 对应 EL7/8，Alibaba Cloud Linux 2/3 对应 EL7/8，不依赖 ID_LIKE 放行 | `_parse_os_release`、`get_linux_distribution` |
 | `utils/software_check.py` | 检查软件是否安装、进程是否运行 | `check_software_started` |
 | `utils/server_utils.py` | IP 地址校验 | `is_valid_ip` |
@@ -211,6 +211,10 @@
 | `config/supervisor/` | `program.ini`、`supervisord.conf`、`supervisord.service` |
 
 ## 变更记录
+
+- 2026-12-03：修复 MySQL 最新版本查询误选 Oracle 内部发布版（如 8.0.50）而生成 404 下载地址的问题；共享版本查询对 MySQL 8.0 发布记录仅接受有正式日期且日期不晚于当前 UTC 日期的条目，排除内部版、未发布版及预发布版，无匹配时明确失败，其他软件查询规则不变。未执行远程安装。
+
+- 2026-12-03：服务器初始化统一使用项目内部业务功能，补充每项菜单及函数入口、只读查询边界和现有实现缺口；移除直接通过 SSH 自行完成修改的兜底，缺失或冲突项暂停并报告。同步 AGENTS 专项约束及使用说明，保留现有源、firewalld 运行与自启和远程确认要求；仅改文档，未修改业务模块或执行远程操作。
 
 - 2026-12-03：服务器初始化调整为保留现有软件源直接升级，移除换源、源目录备份及单独缓存重建步骤；源异常时暂停并报告，额外仓库接入另作独立任务，保留升级事务预览与确认要求。同步使用说明及模块复用边界；仅变更文档，未执行远程操作。
 

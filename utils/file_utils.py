@@ -438,6 +438,24 @@ def get_stable_version(url: str, prefix: str = "") -> tuple[int, str]:
         if stable_versions:
             return 0, stable_versions[0]
 
+    if "mysql-8.0-relnotes-en/" in url:
+        # 发布记录也包含内部版和未发布版；只接受日期后直接闭合的正式发布标题。
+        releases = []
+        today = datetime.now(timezone.utc).date()
+        for version, date in re.findall(
+            r"Changes\s+in\s+MySQL\s+(8\.0\.\d+)\s*\(\s*(\d{4}-\d{2}-\d{2})\s*\)",
+            content, re.I,
+        ):
+            try:
+                released = datetime.strptime(date, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if released <= today and _version_matches_prefix(version):
+                releases.append(version)
+        if not releases:
+            return 1, "未找到符合版本前缀的 MySQL 8.0 已公开发布稳定版本"
+        return 0, max(releases, key=_version_key)
+
     versions = _extract_versions(content)
     if not versions:
         prefix_tip = f"前缀为 {normalized_prefix} 的" if normalized_prefix else "可用"
