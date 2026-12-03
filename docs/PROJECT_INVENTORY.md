@@ -25,7 +25,8 @@
 | `utils/` | Python 支撑模块 | SSH、文件传输、菜单、输出、发行版和软件检测 |
 | `config/` | 配置模板 | Linux、Docker、MySQL、Nginx、Prometheus 等服务模板 |
 | `scripts/` | 运维脚本 | 离线巡检、漏洞检查和 pip 引导 |
-| `docs/` | 项目文档 | 项目清单 |
+| `docs/` | 项目文档 | 项目清单和专项流程 |
+| `docs/workflows/` | Agent 流程文档 | 服务器初始化的前置检查、变更确认、分步执行和验收 |
 
 ## 根目录文件
 
@@ -61,6 +62,7 @@
 | --- | --- | --- |
 | 公网 DNS 解析记录管理 | `cloud_ops/main.py`、`cloud_ops/dns_manager.py`、`cloud_ops/dns_providers.py` | CLI 已接入；通过三家官方 SDK 查询公网域名和记录，新增、修改值与 TTL/MX 优先级、删除；写入预览确认、写前复查、系统记录保护、错误脱敏；华为云按完整记录集操作，真实账号尚未联调 |
 | 主机清单解析和 SSH 连接 | `cli.py`、`utils/ssh_utils.py` | CLI 已接入；校验地址、用户、端口和至少一种认证；保留 `hostname`、`lan_ip`、`remark` 登记信息；VIP 优先连接行为不变 |
+| 服务器初始化专项流程 | `docs/workflows/server-init.md`、`AGENTS.md` | Agent 按任务触发读取；覆盖版本检查、保留现有软件源直接升级、工具、安全与调优、可选磁盘/时间/Vim；不等于一键执行入口，不改变现有模块行为 |
 | 主机名设置 | `server_ops/hostname_ops.py` | CLI 菜单已接入 |
 | 软件包和 DNF 仓库管理 | `server_ops/pkg_ops.py` | CLI 菜单已接入 |
 | firewalld/SELinux 管理 | `server_ops/firewall_ops.py` | CLI 菜单已接入 |
@@ -189,6 +191,7 @@
 | `config/prometheus/` | Prometheus、node、MySQL、Redis exporter 配置和 service 模板 |
 | `config/redis/` | Redis systemd service 模板 |
 | `config/supervisor/` | Supervisor 配置、service 和程序 ini 模板 |
+| `docs/workflows/server-init.md` | 独立服务器初始化流程；必要项、可选项、重复执行与验收要求，说明现有模块复用边界 |
 | `README.md` | 中文项目介绍、功能、环境、安装和使用说明 |
 | `README.en.md` | 英文项目说明 |
 | `LICENSE` | MIT 许可证 |
@@ -208,6 +211,10 @@
 | `config/supervisor/` | `program.ini`、`supervisord.conf`、`supervisord.service` |
 
 ## 变更记录
+
+- 2026-12-03：服务器初始化调整为保留现有软件源直接升级，移除换源、源目录备份及单独缓存重建步骤；源异常时暂停并报告，额外仓库接入另作独立任务，保留升级事务预览与确认要求。同步使用说明及模块复用边界；仅变更文档，未执行远程操作。
+
+- 2026-12-03：新增服务器初始化独立流程，接入 AGENTS 触发入口和中文使用说明；整理 yum/dnf 版本分支与更新事务预览、按需工具安装、firewalld 运行并开机自启及 SSH 放行验收、受限 SELinux 需求、业务驱动调优及可选数据盘/时间/Vim 的检查与验收，补充 ntpdate 时间跳变评估。仅变更文档，未执行远程操作或修改现有运维模块。
 
 - 2026-12-02：明确远程修改须先展示具体配置或差异、完整命令和影响，询问并等待用户明确确认后再执行及验证；目标请求、工具权限及自动批准不代替具体命令确认，执行范围变化须重新确认。
 
