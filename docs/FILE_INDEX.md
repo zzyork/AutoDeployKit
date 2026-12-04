@@ -25,7 +25,7 @@
 | `utils/` | Python 支撑模块 | SSH、文件传输、菜单、输出、发行版和软件检测 |
 | `config/` | 配置模板 | Linux、Docker、MySQL、Nginx、Prometheus 等服务模板 |
 | `scripts/` | 运维脚本 | 离线巡检、漏洞检查和 pip 引导 |
-| `docs/` | 项目文档 | 项目清单和专项流程 |
+| `docs/` | 项目文档 | 文件索引、系统设计和专项流程 |
 | `docs/workflows/` | Agent 流程文档 | 服务器初始化的前置检查、变更确认、分步执行和验收 |
 
 ## 根目录文件
@@ -33,13 +33,13 @@
 | 文件 | 用途 |
 | --- | --- |
 | `AGENTS.md` | 源码仓库维护、Agent 操作和远程操作约束 |
-| `docs/PROJECT_INVENTORY.md` | 本清单；目录、文件、功能、模块和入口的权威导航 |
+| `docs/FILE_INDEX.md` | 本清单；目录、文件、功能、模块和入口的权威导航 |
 | `.gitignore` | 忽略缓存、环境、凭据、运行时报告和构建产物 |
 | `cli.py` | CLI 主入口，详见“入口索引” |
 | `pyproject.toml` | 项目元数据和 Python 工具配置 |
 | `README.md`、`README.en.md` | 中文和英文公开使用说明 |
 | `hosts.example` | CLI 九项主机字段示例；标明地址、用户、端口和认证必填，不含真实资产 |
-| `LICENSE` | MIT 许可证 |
+| `LICENSE` | 木兰宽松许可证，第 2 版 |
 
 ## 入口索引
 
@@ -65,7 +65,7 @@
 | 服务器初始化专项流程 | `docs/workflows/server-init.md`、`AGENTS.md` | Agent 按任务触发读取；各项修改强制调用内部业务功能，明确菜单/函数映射与当前能力缺口，禁止手工命令兜底；覆盖版本检查、保留现有软件源直接升级、工具、安全与调优、可选磁盘/时间/Vim；不等于一键执行入口，不改变现有模块行为 |
 | 主机名设置 | `server_ops/hostname_ops.py` | CLI 菜单已接入 |
 | 软件包和 DNF 仓库管理 | `server_ops/pkg_ops.py` | CLI 菜单已接入 |
-| firewalld/SELinux 管理 | `server_ops/firewall_ops.py` | CLI 菜单已接入 |
+| firewalld/SELinux 管理 | `server_ops/firewall_ops.py` | CLI 菜单已接入；添加规则支持逗号/空格分隔的多个端口、范围和服务，整批校验去重、命令预览确认、逐条添加及单次重载确认 |
 | 内核 limits/sysctl 调优 | `server_ops/kernel_optimize_ops.py` | CLI 菜单已接入 |
 | 磁盘分区、LVM 和挂载 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入；具有破坏性 |
 | 物理/虚拟磁盘状态 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入；查看块设备、空间和 SMART 状态；提前提示并跳过 VirtIO 块设备，其他设备先查询 SMART 能力；缺少 smartctl 时展示 DNF/YUM 安装命令并经确认安装 smartmontools，失败则跳过 SMART |
@@ -84,7 +84,7 @@
 | Minio 管理 | `software_ops/minio_manager.py` | CLI 菜单已接入 |
 | Supervisor 管理和 ini 管理 | `software_ops/supervisor_manager.py` | CLI 菜单已接入；远程修改受根目录规则约束 |
 | JDK 查询和安装 | `software_ops/jdk_manager.py` | CLI 菜单已接入 |
-| CLI 服务器巡检 | `server_check/main.py` | 已接入；默认报告目录参见 `README.md` |
+| CLI 服务器巡检 | `server_check/main.py` | 已接入；负责巡检及报告输出 |
 | Nginx 漏洞检查和报告 | `scripts/check_nginx_cve_2026_42945.py`、`scripts/generate_nginx_vulnerability_report.py` | 独立脚本，不属于 CLI 菜单 |
 
 ## CLI 模块和文件
@@ -191,10 +191,11 @@
 | `config/prometheus/` | Prometheus、node、MySQL、Redis exporter 配置和 service 模板 |
 | `config/redis/` | Redis systemd service 模板 |
 | `config/supervisor/` | Supervisor 配置、service 和程序 ini 模板 |
+| `docs/SYSTEM_DESIGN.md` | 系统架构、防火墙批量添加数据流、失败处理与设计边界 |
 | `docs/workflows/server-init.md` | 独立服务器初始化流程；必要项、可选项、重复执行与验收要求，说明现有模块复用边界 |
 | `README.md` | 中文项目介绍、功能、环境、安装和使用说明 |
 | `README.en.md` | 英文项目说明 |
-| `LICENSE` | MIT 许可证 |
+| `LICENSE` | 木兰宽松许可证，第 2 版 |
 | `monitor.html` | 独立监控页面资源，当前不属于 Python CLI 主入口 |
 
 ### `config/` 具体文件
@@ -211,6 +212,14 @@
 | `config/supervisor/` | `program.ini`、`supervisord.conf`、`supervisord.service` |
 
 ## 变更记录
+
+- 2026-12-04：新增独立系统设计文档，依据当前代码记录架构、防火墙批量添加及失败边界；补充文档导航，修正 README 精简后的巡检索引说明。完成模拟 SSH 自检，未执行远程操作。
+
+- 2026-12-04：按 `AGENTS.md` 重写中文 README，精简为规定章节及千字内的功能、安装、用法和安全提示；许可证说明与现有文件一致。
+
+- 2026-12-04：索引更名为 `FILE_INDEX.md`，同步引用；在 `AGENTS.md` 中明确索引仅描述各文件的主要功能，不写详细实现逻辑。
+
+- 2026-12-04：防火墙添加规则支持逗号、中文逗号和空白分隔的多个端口、范围及服务；整批校验后沿用服务映射，未指定协议统一询问，去重并展示目标及完整命令，确认后逐条添加，失败提示部分成功且不自动重载，全部成功后另行确认单次重载并检查结果。共享端口校验拒绝非 ASCII 数字与超长数值。同步使用说明；仅离线自检，未执行远程修改。
 
 - 2026-12-03：SMART 健康检查前先提示并跳过 VirtIO 块设备，全部为此类设备时不安装工具；其他设备通过 smartctl 设备信息查询识别明确不支持、类型识别或设备打开失败，提前提示并跳过健康检查，保留健康异常位的后续检查。同步公开说明，未执行远程操作。
 
