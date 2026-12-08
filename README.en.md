@@ -139,7 +139,7 @@ Anolis OS 23、Alibaba Cloud Linux 4、OpenCloudOS 9、EL 10、Debian/Ubuntu 和
 
 ## Requirements
 
-- Python 3.9+
+- Python 3.15+
 - SSH access to target hosts
 - root or sudo privileges on target hosts
 - RHEL-family distributions are recommended
@@ -157,7 +157,7 @@ pip install -e ".[cloud]"
 python cli.py cloud_ops
 ```
 
-所选厂商凭据从环境变量读取，不自动加载 `.env`：腾讯云使用 `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY`，阿里云使用 `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`，华为云使用 `HUAWEICLOUD_SDK_AK` / `HUAWEICLOUD_SDK_SK`。临时凭据对应令牌分别为 `TENCENTCLOUD_TOKEN`、`ALIBABA_CLOUD_SECURITY_TOKEN`、`HUAWEICLOUD_SDK_SECURITY_TOKEN`。华为云可设置 `HUAWEICLOUD_SDK_REGION`（默认 `cn-north-4`）及对应的 `HUAWEICLOUD_SDK_PROJECT_ID`，省略项目 ID 时 SDK 需通过 IAM 自动查询。
+云服务启动时自动加载项目根目录的 UTF-8 `.env` 文件（每行 `变量名='密钥值'`，已有环境变量优先，不展开变量引用，修改后重启；不要提交 `.env`）：腾讯云使用 `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY`，阿里云使用 `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`，华为云使用 `HUAWEICLOUD_SDK_AK` / `HUAWEICLOUD_SDK_SK`。临时凭据对应令牌分别为 `TENCENTCLOUD_TOKEN`、`ALIBABA_CLOUD_SECURITY_TOKEN`、`HUAWEICLOUD_SDK_SECURITY_TOKEN`。华为云可设置 `HUAWEICLOUD_SDK_REGION`（默认 `cn-north-4`）及对应的 `HUAWEICLOUD_SDK_PROJECT_ID`，省略项目 ID 时 SDK 需通过 IAM 自动查询。
 
 华为云默认查询企业项目 `0`；其他企业项目需设置 `HUAWEICLOUD_SDK_ENTERPRISE_PROJECT_ID` 为相应 UUID，菜单会显示查询范围。企业项目 ID 与区域项目 ID 不同；国内公网 DNS 按官方说明使用 `cn-north-4`。
 

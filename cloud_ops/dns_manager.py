@@ -10,10 +10,11 @@ from rich.console import Console
 from rich.table import Table
 
 from utils.choice import confirm_yes_no, menu_choice
+from utils.output import print_info, print_success, print_warning
 
 from .dns_providers import AlibabaDNS, CloudError, DNSProvider, HuaweiDNS, Record, TencentDNS, Zone
 
-# 不使用会自动写入 output.log 的输出函数，避免将真实解析数据留在仓库。
+# 表格和菜单使用 Rich；状态提示复用共享函数并关闭日志，避免持久化真实解析数据。
 console = Console(markup=False, highlight=False)
 RECORD_TYPES = {"A", "AAAA", "CNAME", "MX", "TXT", "CAA", "SRV", "NS"}
 
@@ -147,12 +148,6 @@ def _show_records(records: list[Record], title: str, *, multiple_values: bool = 
             record.status,
         )
     console.print(table)
-    for record in records:
-        if record.extra:
-            console.print(
-                f"记录 {record.id or '待创建'} 附加属性："
-                + json.dumps(record.extra, ensure_ascii=False)
-            )
 
 
 def _read_record(provider: DNSProvider, zone: Zone, old: Optional[Record] = None) -> Record:
@@ -169,16 +164,17 @@ def _read_record(provider: DNSProvider, zone: Zone, old: Optional[Record] = None
         record = Record("", name, record_type, (), 600, line, priority=10)
     else:
         record = old
-        console.print("修改记录值和 TTL；主机记录、类型、线路及其他属性保持当前值。")
+        print_info("修改记录值和 TTL；主机记录、类型、线路及其他属性保持当前值。", log_output=False)
 
     if record.type not in RECORD_TYPES:
         raise ValueError("该类型目前只支持查看，请在厂商控制台编辑。")
     if provider.multiple_values:
-        console.print(
-            "华为云按整个记录集修改：输入完整值列表，每行一个，空行结束；首行留空保留原值。"
+        print_warning(
+            "华为云按整个记录集修改：输入完整值列表，每行一个，空行结束；首行留空保留原值。",
+            log_output=False,
         )
         if record.type == "MX":
-            console.print("每行格式：10 mail.example.com.")
+            print_info("每行格式：10 mail.example.com.", log_output=False)
         values = []
         while True:
             value = input("记录值: ").strip()
@@ -190,7 +186,7 @@ def _read_record(provider: DNSProvider, zone: Zone, old: Optional[Record] = None
         new_values = tuple(values) if values else record.values
     else:
         if record.type == "MX":
-            console.print("记录值只填邮件服务器域名，优先级单独填写。")
+            print_info("记录值只填邮件服务器域名，优先级单独填写。", log_output=False)
         new_values = (_ask("记录值", record.values[0] if record.values else None),)
 
     ttl = _integer(_ask("TTL（秒）", str(record.ttl)), 2147483647, 1)
@@ -219,11 +215,11 @@ def change_record(
         _guard(zone, updated)
         _show_records([updated], "拟写入记录", multiple_values=provider.multiple_values)
     operation = {"create": "新增", "update": "修改", "delete": "删除"}[action]
-    console.print(f"厂商：{provider.name}；域名：{zone.name}；操作：{operation}")
+    print_info(f"厂商：{provider.name}；域名：{zone.name}；操作：{operation}", log_output=False)
     if action == "delete" and provider.multiple_values:
-        console.print("删除将移除整个记录集及其全部值。")
+        print_warning("删除将移除整个记录集及其全部值。", log_output=False)
     if not confirm_yes_no("确认执行以上变更？", default=False):
-        console.print("已取消。")
+        print_info("已取消。", log_output=False)
         return
     if old is not None and provider.get_record(zone, old.id) != old:
         raise CloudError("确认期间记录已变化，已取消；请刷新后重新操作。")
@@ -232,7 +228,10 @@ def change_record(
         provider.delete_record(zone, old)
     elif updated is not None:
         provider.save_record(zone, updated, create=action == "create")
-    console.print("云 API 已接受变更。请刷新记录核对；公网生效还受 DNS 缓存和 TTL 影响。")
+    print_success(
+        "云 API 已接受变更。请刷新记录核对；公网生效还受 DNS 缓存和 TTL 影响。",
+        log_output=False,
+    )
 
 
 def _manage_zone(provider: DNSProvider, zone: Zone) -> None:
@@ -256,7 +255,7 @@ def _manage_zone(provider: DNSProvider, zone: Zone) -> None:
                     provider, zone, "update" if choice == "3" else "delete", records[index - 1]
                 )
         else:
-            console.print("当前域名没有可操作记录。")
+            print_warning("当前域名没有可操作记录。", log_output=False)
 
 
 def manage_dns() -> None:
@@ -272,8 +271,9 @@ def manage_dns() -> None:
             return
         provider = providers[choice]()
         if isinstance(provider, HuaweiDNS):
-            console.print(
-                f"当前华为云企业项目：{provider.enterprise_project_id}（0 为默认企业项目）；其他项目可设置 HUAWEICLOUD_SDK_ENTERPRISE_PROJECT_ID 后重新进入。"
+            print_info(
+                f"当前华为云企业项目：{provider.enterprise_project_id}（0 为默认企业项目）；其他项目可设置 HUAWEICLOUD_SDK_ENTERPRISE_PROJECT_ID 后重新进入。",
+                log_output=False,
             )
         while True:
             zones = provider.list_zones()
@@ -284,7 +284,7 @@ def manage_dns() -> None:
                 table.add_row(str(index), zone.name, zone.id)
             console.print(table)
             if not zones:
-                console.print("当前查询范围内没有可见的公网域名。")
+                print_warning("当前查询范围内没有可见的公网域名。", log_output=False)
                 break
             index = _integer(_ask("域名序号（0 返回厂商选择）"), len(zones))
             if not index:

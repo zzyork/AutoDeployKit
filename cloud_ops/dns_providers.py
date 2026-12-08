@@ -4,7 +4,11 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Union
+
+
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
 class CloudError(Exception):
@@ -14,7 +18,14 @@ class CloudError(Exception):
 def required_env(name: str) -> str:
     value = os.environ.get(name, "").strip()
     if not value:
-        raise CloudError(f"请先设置环境变量 {name}。")
+        raise CloudError(
+            f"缺少凭据 {name}。请在项目根目录的 .env 文件中配置：\n"
+            f"  {name}='<密钥值>'\n"
+            f"配置文件位置：{ENV_FILE}\n"
+            "将占位符替换为对应密钥值，保存后重新运行 python cli.py cloud_ops。\n"
+            "已有环境变量优先；若其为空或过期，请先清除或更新。\n"
+            "完整凭据配置见 python cli.py cloud_ops --help；勿分享密钥或提交到 Git。"
+        )
     return value
 
 

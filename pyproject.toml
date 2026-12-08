@@ -2,7 +2,7 @@
 name = "autodeploykit"
 version = "0.1.2"
 description = "Interactive SSH automation toolkit for Linux server operations"
-requires-python = ">=3.9"
+requires-python = ">=3.15"
 readme = "README.md"
 dependencies = [
     "typer~=0.16.0",
@@ -18,6 +18,7 @@ autodeploykit = "cli:main"
 
 [project.optional-dependencies]
 cloud = [
+    "python-dotenv>=1.2.4,<2",
     "tencentcloud-sdk-python-dnspod>=3.1.130,<4",
     "huaweicloudsdkdns>=3.1.224,<4",
     "alibabacloud_alidns20150109>=4.6.1,<5",
@@ -51,7 +52,7 @@ packages = [
 # - PEP 484/526: type-hint friendly code; mypy is the type checker
 # - PEP 621: project metadata lives in this pyproject.toml
 line-length = 100
-target-version = "py39"
+target-version = "py315"
 src = [
     "cloud_ops",
     "middleware_ops",
@@ -112,7 +113,7 @@ known-first-party = [
 convention = "pep257"
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.15"
 strict = true
 files = [
     "cloud_ops",

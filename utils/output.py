@@ -57,25 +57,30 @@ def log(msg):
         f.write(f"[{timestamp}] {msg}\n")
 
 
-def print_info(msg):
+def print_info(msg, *, log_output=True):
+    """输出信息；敏感运行数据可通过 log_output=False 禁止写日志。"""
     formatted_msg = f"\nℹ️  {Fore.CYAN}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
     _write_console(formatted_msg)
-    log(f"INFO: {msg}")
+    if log_output:
+        log(f"INFO: {msg}")
 
-def print_success(msg):
+def print_success(msg, *, log_output=True):
     formatted_msg = f"\n✅ {Fore.GREEN}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
     _write_console(formatted_msg)
-    log(f"SUCCESS: {msg}")
+    if log_output:
+        log(f"SUCCESS: {msg}")
 
-def print_warning(msg):
+def print_warning(msg, *, log_output=True):
     formatted_msg = f"\n⚠️  {Fore.YELLOW}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
     _write_console(formatted_msg)
-    log(f"WARNING: {msg}")
+    if log_output:
+        log(f"WARNING: {msg}")
 
-def print_error(msg):
+def print_error(msg, *, log_output=True):
     formatted_msg = f"\n❌ {Fore.RED}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
     _write_console(formatted_msg)
-    log(f"ERROR: {msg}")
+    if log_output:
+        log(f"ERROR: {msg}")
 
 def print_header(msg):
     formatted_msg = f"\n{Fore.BLUE}{Style.BRIGHT}{'='*50}{Style.RESET_ALL}"

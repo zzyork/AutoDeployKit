@@ -1,3 +1,4 @@
+import argparse
 import importlib
 import sys
 import configparser
@@ -123,32 +124,61 @@ def load_hosts(pattern, filename="hosts"):
     return hosts
 
 def main():
-    args = sys.argv[1:]
+    parser = argparse.ArgumentParser(
+        description="AutoDeployKit：Linux 运维与云服务管理",
+        epilog="使用 <模块> --help 查看该模块的用法。",
+    )
+    modules = parser.add_subparsers(dest="module_name", required=True, title="模块", metavar="模块")
+    for name, description in (
+        ("server_ops", "服务器初始化"),
+        ("middleware_ops", "中间件管理"),
+        ("software_ops", "软件管理"),
+        ("monitor_ops", "监控管理"),
+        ("server_check", "服务器巡检"),
+    ):
+        command = modules.add_parser(
+            name, help=description, description=description,
+            epilog=f"示例: %(prog)s webservers；%(prog)s all",
+        )
+        command.add_argument(
+            "host_pattern", help="主机组名、单个 IP、逗号分隔的多个 IP 或 all（读取 hosts 文件）",
+        )
+    modules.add_parser(
+        "cloud_ops", help="云服务管理（无需主机参数）",
+        description="公网 DNS 解析记录管理，无需主机参数、hosts 文件或 SSH。",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='''准备:
+  源码根目录安装依赖: pip install -e ".[cloud]"
+  在项目根目录创建 .env，填写所选厂商凭据（只需一家）:
+    # 腾讯云
+    TENCENTCLOUD_SECRET_ID='你的 SecretId'
+    TENCENTCLOUD_SECRET_KEY='你的 SecretKey'
+    # 阿里云
+    ALIBABA_CLOUD_ACCESS_KEY_ID='你的 AccessKey ID'
+    ALIBABA_CLOUD_ACCESS_KEY_SECRET='你的 AccessKey Secret'
+    # 华为云
+    HUAWEICLOUD_SDK_AK='你的 AK'
+    HUAWEICLOUD_SDK_SK='你的 SK'
+  启动时自动加载项目根目录 .env，已有环境变量优先；修改后重启程序。
+  临时凭据另设对应令牌: TENCENTCLOUD_TOKEN / ALIBABA_CLOUD_SECURITY_TOKEN /
+    HUAWEICLOUD_SDK_SECURITY_TOKEN
+  华为云可选: HUAWEICLOUD_SDK_REGION（默认 cn-north-4）、
+    HUAWEICLOUD_SDK_PROJECT_ID、HUAWEICLOUD_SDK_ENTERPRISE_PROJECT_ID（默认 0）
 
-    if args and args[0] == "cloud_ops":
-        if len(args) != 1:
-            sys.exit("用法: python cli.py cloud_ops（云服务管理不需要主机参数）")
+使用:
+  %(prog)s
+  菜单: 公网 DNS 解析记录管理 → 厂商 → 域名 → 查看/新增/修改/删除记录
+  云账号需具备相应 DNS 权限；写操作先预览并要求确认，勿提交凭据。''',
+    )
+    args = parser.parse_args()
+    module_name = args.module_name
+    if module_name == "cloud_ops":
         from cloud_ops.main import run
 
         run()
         return
 
-    if len(args) != 2:
-        print("用法: python cli.py <module_name> <host_pattern>")
-        print("云服务管理: python cli.py cloud_ops")
-        print("示例:")
-        print("  python cli.py server_ops webservers")
-        print("  python cli.py server_ops 192.168.1.10")
-        print("  python cli.py server_ops 192.168.1.10,192.168.1.11")
-        print("  python cli.py server_ops all")
-        print("\n<host_pattern> 支持:")
-        print("  - 组名: webservers, dbservers")
-        print("  - IP地址: 192.168.1.10")
-        print("  - 多个IP: 192.168.1.10,192.168.1.11")
-        print("  - 所有主机: all")
-        sys.exit(1)
-
-    module_name, host_pattern = args[0], args[1]
+    host_pattern = args.host_pattern
 
     try:
         module = importlib.import_module(f"{module_name}.main")

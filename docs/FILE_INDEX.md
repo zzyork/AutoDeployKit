@@ -35,8 +35,8 @@
 | `AGENTS.md` | 源码仓库维护、Agent 操作和远程操作约束 |
 | `docs/FILE_INDEX.md` | 本清单；目录、文件、功能、模块和入口的权威导航 |
 | `.gitignore` | 忽略缓存、环境、凭据、运行时报告和构建产物 |
-| `cli.py` | CLI 主入口，详见“入口索引” |
-| `pyproject.toml` | 项目元数据和 Python 工具配置 |
+| `cli.py` | CLI 主入口；根帮助列出模块，各模块支持 `-h`/`--help`，云服务配置说明仅在云服务帮助显示，详见“入口索引” |
+| `pyproject.toml` | 项目元数据、Python 3.15+ 基线、云服务可选依赖和 Python 工具配置 |
 | `README.md`、`README.en.md` | 中文和英文公开使用说明 |
 | `hosts.example` | CLI 九项主机字段示例；标明地址、用户、端口和认证必填，不含真实资产 |
 | `LICENSE` | 木兰宽松许可证，第 2 版 |
@@ -93,9 +93,9 @@
 
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
-| `cloud_ops/main.py` | 云服务菜单，不依赖主机清单或 SSH；复用项目共享菜单分发及异常处理 | `operations`、`run` |
-| `cloud_ops/dns_manager.py` | 厂商和公网域名选择、记录展示、常用类型输入校验、变更预览确认、写前复查及系统记录保护；终端输出不落日志 | `manage_dns`、`change_record`、`validate_record`、`full_name`、`_guard` |
-| `cloud_ops/dns_providers.py` | 官方 SDK 的腾讯云 DNSPod、阿里云 DNS、华为云 DNS 适配，域名/记录分页、环境凭据及临时令牌、华为云企业项目范围、腾讯云 D 监控状态、单次写请求和错误脱敏 | `TencentDNS`、`AlibabaDNS`、`HuaweiDNS`、`DNSProvider`、`Zone`、`Record`、`CloudError`、`required_env`、`api_error` |
+| `cloud_ops/main.py` | 云服务菜单，启动时自动读取项目根目录 .env，已有环境变量优先；不依赖主机清单或 SSH，复用共享菜单及异常处理 | `operations`、`run` |
+| `cloud_ops/dns_manager.py` | 厂商和公网域名选择、记录展示、常用类型输入校验、变更预览确认、写前复查及系统记录保护；提示、警告、成功输出复用共享状态函数并关闭日志，表格保留 Rich | `manage_dns`、`change_record`、`validate_record`、`full_name`、`_guard` |
+| `cloud_ops/dns_providers.py` | 官方 SDK 的腾讯云 DNSPod、阿里云 DNS、华为云 DNS 适配，域名/记录分页、环境凭据及临时令牌、缺失凭据时的 .env 配置提示、华为云企业项目范围、腾讯云 D 监控状态、单次写请求和错误脱敏 | `TencentDNS`、`AlibabaDNS`、`HuaweiDNS`、`DNSProvider`、`Zone`、`Record`、`CloudError`、`required_env`、`api_error` |
 | `cloud_ops/__init__.py` | 包标识 | 无公开入口 |
 
 ### `server_ops/`：服务器初始化
@@ -175,7 +175,7 @@
 | `utils/server_utils.py` | IP 地址校验 | `is_valid_ip` |
 | `utils/menu_runner.py` | 共享菜单循环、操作分发及异常处理；支持无主机无参调用、逐主机调用和整组调用，`clients=None` 表示无主机操作 | `run_menu` |
 | `utils/choice.py` | 是/否确认和菜单选择 | `confirm_yes_no`、`menu_choice` |
-| `utils/output.py` | CLI 输出缓冲、日志和状态输出 | `buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
+| `utils/output.py` | CLI 输出缓冲、日志和状态输出；信息、成功、警告、错误函数支持通过 `log_output=False` 仅输出终端，默认仍写日志 | `buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
 | `utils/__init__.py` | 包标识 | 无公开入口 |
 
 ## 配置、部署和文档文件
@@ -191,7 +191,7 @@
 | `config/prometheus/` | Prometheus、node、MySQL、Redis exporter 配置和 service 模板 |
 | `config/redis/` | Redis systemd service 模板 |
 | `config/supervisor/` | Supervisor 配置、service 和程序 ini 模板 |
-| `docs/SYSTEM_DESIGN.md` | 系统架构、防火墙批量添加数据流、失败处理与设计边界 |
+| `docs/SYSTEM_DESIGN.md` | 系统架构、防火墙批量添加、分层 CLI 帮助、Python 基线、云服务凭据与 DNS 数据流、共享输出及验证边界 |
 | `docs/workflows/server-init.md` | 独立服务器初始化流程；必要项、可选项、重复执行与验收要求，说明现有模块复用边界 |
 | `README.md` | 中文项目介绍、功能、环境、安装和使用说明 |
 | `README.en.md` | 英文项目说明 |
@@ -212,6 +212,18 @@
 | `config/supervisor/` | `program.ini`、`supervisord.conf`、`supervisord.service` |
 
 ## 变更记录
+
+- 2026-12-08：同步系统设计文档，补充分层帮助与参数契约、Python 3.15 基线、项目根目录 .env 加载、凭据缺失指引、云 DNS 交互与适配边界，以及共享输出日志开关和附加属性隐藏；区分历史防火墙验证与本次离线云服务验证。
+
+- 2026-12-08：DNS 列表及变更预览取消逐条显示附加属性，保留记录表格；附加属性仍供校验、写前复查与更新使用。
+
+- 2026-12-08：共享信息、成功、警告和错误输出新增可选日志开关，默认保持原行为；DNS 管理复用统一状态提示并关闭日志，Rich 保留表格和菜单显示。完成输出兼容性、缓冲和 DNS 预览确认的离线自检。
+
+- 2026-12-08：Python 基线升级为 3.15，云服务依赖新增 python-dotenv；启动时读取项目根目录 .env，保留环境变量优先，不展开变量引用；缺失凭据提示、CLI 帮助与公开文档同步改为文件配置方式。
+
+- 2026-12-08：三家云厂商缺失必需凭据时，在错误中显示当前缺失变量的 .env 配置示例、文件位置、重启及详细帮助提示；示例仅使用占位符，不显示已有密钥。
+
+- 2026-12-08：CLI 改用标准库 argparse 分层帮助：根帮助仅列模块，`cloud_ops --help` 展示云 DNS 安装、环境凭据及菜单说明，服务器模块帮助展示主机参数及示例。帮助正常退出，缺失或无效参数按 argparse 返回 2；帮助和参数校验均在业务模块导入、主机读取及连接前完成，保留现有六个模块的启动用法。
 
 - 2026-12-04：新增独立系统设计文档，依据当前代码记录架构、防火墙批量添加及失败边界；补充文档导航，修正 README 精简后的巡检索引说明。完成模拟 SSH 自检，未执行远程操作。
 
