@@ -145,9 +145,9 @@ def close_ssh_client(client):
             _close_one(proxy_client)
 
 
-def run_command(client, command, strip_output=True):
-    """执行远程命令，加载环境变量"""
-    full_command = _build_remote_command(client, command)
+def run_command(client, command, strip_output=True, *, elevate=True):
+    """默认加载环境并提权；elevate=False 使用登录用户原样执行命令。"""
+    full_command = _build_remote_command(client, command, elevate=elevate)
     stdin, stdout, stderr = client.exec_command(full_command)
     out = stdout.read().decode()
     err = stderr.read().decode().strip()
@@ -155,12 +155,12 @@ def run_command(client, command, strip_output=True):
     return out.strip() if strip_output else out, err, status
 
 
-def run_command_live(client, command, timeout_seconds=None, *, use_pty=True):
-    """执行远程命令；可限制本地等待总时长，超时不发送终止信号。"""
+def run_command_live(client, command, timeout_seconds=None, *, use_pty=True, elevate=True):
+    """执行远程命令；可不提权；等待超时不发送终止信号。"""
     if timeout_seconds is not None and timeout_seconds <= 0:
         raise ValueError("命令超时必须大于 0")
     deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
-    full_command = _build_remote_command(client, command)
+    full_command = _build_remote_command(client, command, elevate=elevate)
     print(f"\n>> 正在远程执行: {command}\n")
 
     transport = client.get_transport()
@@ -194,8 +194,10 @@ def run_command_live(client, command, timeout_seconds=None, *, use_pty=True):
         channel.close()
 
 
-def _build_remote_command(client, command):
-    """根据登录用户决定是否使用 sudo su 提权执行。"""
+def _build_remote_command(client, command, *, elevate=True):
+    """默认根据登录用户提权；不提权时不依赖 profile、bash 或 su。"""
+    if not elevate:
+        return command
     base_command = f"source /etc/profile; {command}"
     login_user = getattr(client, "_login_user", None)
     if isinstance(login_user, str) and login_user.strip().lower() != "root":

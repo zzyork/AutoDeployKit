@@ -168,7 +168,7 @@
 
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
-| `utils/ssh_utils.py` | Paramiko 连接、跳板机、命令执行和关闭 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live` |
+| `utils/ssh_utils.py` | Paramiko 连接、跳板机、命令执行和关闭；命令入口支持显式使用登录用户原样执行，默认提权行为不变 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live` |
 | `utils/file_utils.py` | 下载、上传、校验、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `download_file`、`upload_file`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
 | `utils/linux_distro.py` | 解析 `/etc/os-release`，按发行版和版本映射 RPM 系列；Anolis OS/OpenCloudOS 7/8 对应 EL7/8，Alibaba Cloud Linux 2/3 对应 EL7/8，不依赖 ID_LIKE 放行 | `_parse_os_release`、`get_linux_distribution` |
 | `utils/software_check.py` | 检查软件是否安装、进程是否运行 | `check_software_started` |
@@ -212,6 +212,8 @@
 | `config/supervisor/` | `program.ini`、`supervisord.conf`、`supervisord.service` |
 
 ## 变更记录
+
+- 2026-12-10：SSH 普通及实时命令入口新增关键字参数 `elevate=False`，以登录用户原样执行命令，不依赖 profile、bash 或 su；默认提权逻辑和已有调用方式不变。
 
 - 2026-12-08：同步系统设计文档，补充分层帮助与参数契约、Python 3.15 基线、项目根目录 .env 加载、凭据缺失指引、云 DNS 交互与适配边界，以及共享输出日志开关和附加属性隐藏；区分历史防火墙验证与本次离线云服务验证。
 
