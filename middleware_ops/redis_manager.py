@@ -280,243 +280,206 @@ def install_redis(client, version=None):
 
     return None
 
-def backup_redis(client):
-    """备份当前redis安装，用于回滚"""
-    print_info("开始备份当前redis安装...")
-    
-    # 获取当前版本信息
-    output, error, status = run_command(client, r"redis-cli -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1")
-    if status != 0:
-        print_error("无法获取当前redis版本信息")
-        return None
-    
-    current_version = output.strip() if output else ""
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_dir = f"/data/backups/redis_backup_{current_version}_{timestamp}"
-    
-    print_info(f"创建备份目录: {backup_dir}")
-    
-    # 创建备份目录
-    output, error, status = run_command(client, f'mkdir -p {backup_dir}')
-    if status != 0:
-        print_error(f"创建备份目录失败: {backup_dir}")
-        return None
-    
-    # 备份redis二进制文件
-    print_info("备份redis二进制文件...")
-    output, error, status = run_command(client, 'readlink -f /usr/bin/redis')
-    if status == 0:
-        redis_binary = output.strip()
-        output, error, status = run_command(client, f'cp -a {redis_binary} {backup_dir}/redis')
-        if status != 0:
-            print_error("备份redis二进制文件失败")
-            return None
-    else:
-        print_error("无法找到redis二进制文件路径")
-        return None
-    
-    # 备份redis安装目录
-    print_info("备份redis安装目录...")
-    output, error, status = run_command(client, 'find /usr/local -maxdepth 1 -name "redis*" -type d')
-    if status == 0 and output.strip():
-        install_dirs = output.strip().split('\n')
-        for install_dir in install_dirs:
-            if install_dir.strip():
-                dir_name = os.path.basename(install_dir.strip())
-                output, error, status = run_command(client, f'cp -a {install_dir} {backup_dir}/{dir_name}')
-                if status != 0:
-                    print_error(f"备份安装目录失败: {install_dir}")
-                    return None
-    
-    # 备份配置文件
-    print_info("备份配置文件...")
-    output, error, status = run_command(client, 'find /usr/local -name "redis.conf" -type f 2>/dev/null')
-    if status == 0 and output.strip():
-        config_files = output.strip().split('\n')
-        for config_file in config_files:
-            if config_file.strip():
-                rel_path = config_file.strip().replace('/usr/local/', '')
-                backup_config_path = f"{backup_dir}/conf_{os.path.basename(rel_path)}"
-                output, error, status = run_command(client, f'cp -a {config_file} {backup_config_path}')
-                if status != 0:
-                    print_error(f"备份配置文件失败: {config_file}")
-                    return None
-    
-    # 备份systemd服务文件
-    print_info("备份systemd服务文件...")
-    output, error, status = run_command(client, 'test -f /etc/systemd/system/redis.service')
-    if status == 0:
-        output, error, status = run_command(client, f'cp -a /etc/systemd/system/redis.service {backup_dir}/')
-        if status != 0:
-            print_error("备份systemd服务文件失败")
-            return None
-    
-    # 创建备份信息文件
-    backup_info = {
-        "version": current_version,
-        "timestamp": timestamp,
-        "backup_dir": backup_dir,
-        "redis_binary": redis_binary if status == 0 else None,
-        "install_dirs": install_dirs if status == 0 and output.strip() else [],
-        "config_files": config_files if status == 0 and output.strip() else [],
-        "systemd_service": "/etc/systemd/system/redis.service"
-    }
-    
-    backup_info_file = f"{backup_dir}/backup_info.json"
-    backup_info_json = json.dumps(backup_info, indent=2, ensure_ascii=False)
-    
-    # 写入备份信息文件
-    output, error, status = run_command(client, f'cat > {backup_info_file} << EOF\n{backup_info_json}\nEOF')
-    if status != 0:
-        print_error("创建备份信息文件失败")
-        return None
-    
-    print_success(f"redis备份完成！备份目录: {backup_dir}")
-    return backup_info
+_REDIS_UNIT = "/etc/systemd/system/redis.service"
+_BACKUPS = "/data/backups"
 
-def rollback_redis(client):
-    """回滚redis到之前的版本"""
-    print_info("查找可用的redis备份...")
-    
-    # 查找备份目录
-    output, error, status = run_command(client, "find /data/backups -maxdepth 1 -type d -name 'redis_backup_*' 2>/dev/null | sort -r")
-    if status != 0 or not output.strip():
-        print_warning("未找到任何redis备份")
-        return
-    
-    backup_dirs = output.strip().split('\n')
-    print_info("找到以下备份:")
-    for i, backup_dir in enumerate(backup_dirs, 1):
-        # 读取备份信息
-        info_file = f"{backup_dir}/backup_info.json"
-        output, error, status = run_command(client, f'cat {info_file} 2>/dev/null')
-        if status == 0:
-            try:
-                backup_info = json.loads(output)
-                print(f"{i}. 版本: {backup_info['version']}, 时间: {backup_info['timestamp']}")
-            except:
-                print(f"{i}. {os.path.basename(backup_dir)} (信息文件损坏)")
-        else:
-            print(f"{i}. {os.path.basename(backup_dir)} (无信息文件)")
-    
-    choice = menu_choice("请选择要回滚到的备份编号 (0取消): ", valid_choices=[str(i) for i in range(len(backup_dirs) + 1)], default="0")
-    if choice == "0":
-        print_warning("取消回滚操作")
-        return
-    
-    selected_backup = backup_dirs[int(choice) - 1]
-    print_info(f"选择备份: {selected_backup}")
-    
-    # 读取备份信息
-    info_file = f"{selected_backup}/backup_info.json"
-    output, error, status = run_command(client, f'cat {info_file}')
-    if status != 0:
-        print_error("无法读取备份信息文件")
-        return
-    
+
+def _checked(client, command, **kwargs):
+    out, err, status = run_command(client, command, **kwargs)
+    if status != 0 or err or not isinstance(out, str):
+        raise ValueError(f"命令失败或返回异常: {command}")
+    return out.strip()
+
+
+def _redis_files(client):
+    server = _checked(client, "readlink -e /usr/bin/redis-server")
+    if not re.fullmatch(r"(?:/[\w.+-]+)+/bin/redis-server", server) or '..' in server.split('/'):
+        raise ValueError("无法确定 Redis 安装目录")
+    root = server.removesuffix('/bin/redis-server')
+    files = {
+        'redis-server': server,
+        'redis-cli': f'{root}/bin/redis-cli',
+        'redis.conf': f'{root}/conf/redis.conf',
+        'redis-password.env': f'{root}/conf/redis-password.env',
+        'redis.service': _REDIS_UNIT,
+    }
+    if _checked(client, "readlink -e /usr/bin/redis-cli") != files['redis-cli']:
+        raise ValueError("Redis 服务端与客户端安装目录不一致")
+    unit = _checked(client, f"cat {_REDIS_UNIT}").splitlines()
+    if (f"ExecStart={server} {files['redis.conf']}" not in unit or
+            f"EnvironmentFile={files['redis-password.env']}" not in unit):
+        raise ValueError("服务配置与项目安装路径不一致")
+    return files
+
+
+def _version(client, files):
+    server = _checked(client, files['redis-server'] + ' --version')
+    match = re.search(r'\bv=(\d+\.\d+\.\d+)\b', server)
+    if not match or _checked(client, files['redis-cli'] + ' --version') != 'redis-cli ' + match[1]:
+        raise ValueError("Redis 版本异常或不一致")
+    return match[1]
+
+
+def _permissions(client, files):
+    attrs = {}
+    for name, path in files.items():
+        value = _checked(client, f"stat -c '%u %g %a' {path}")
+        if not re.fullmatch(r'[0-9]+ [0-9]+ [0-7]{3}', value):
+            raise ValueError(f'文件权限异常: {path}')
+        attrs[name] = value
+    return attrs
+
+
+def _hashes(client, files):
+    result = {}
+    for name, path in files.items():
+        if _checked(client, f'readlink -e {path}') != path:
+            raise ValueError(f"路径不存在或包含符号链接: {path}")
+        _checked(client, f'test -f {path}')
+        _checked(client, f'test -s {path}')
+        if name in ('redis-cli', 'redis-server'):
+            _checked(client, f'test -x {path}')
+        digest = _checked(client, f'sha256sum {path}').split()
+        if len(digest) != 2 or digest[1] != path or not re.fullmatch('[a-f0-9]{64}', digest[0]):
+            raise ValueError(f"校验和异常: {path}")
+        result[name] = digest[0]
+    return result
+
+
+def _verify_backup(client, directory, files):
+    info = json.loads(_checked(client, f'cat {directory}/backup_info.json'))
+    if not isinstance(info, dict) or info.get('format') != 2:
+        raise ValueError('旧版或损坏的 Redis 备份，缺少完整性清单，禁止自动回滚')
+    if (info.get('files') != files or info.get('backup_dir') != directory or
+            not re.fullmatch(r'\d+\.\d+\.\d+', info.get('version', '')) or
+            directory != f"{_BACKUPS}/redis_backup_{info['version']}_{info.get('timestamp')}"):
+        raise ValueError('备份路径、版本或安装布局不匹配')
+    copies = {name: f'{directory}/{name}' for name in files}
+    if (_hashes(client, copies) != info.get('sha256') or
+            _permissions(client, copies) != info.get('permissions')):
+        raise ValueError('Redis 备份内容损坏')
+    return info
+
+
+def backup_redis(client):
     try:
-        backup_info = json.loads(output)
-    except:
-        print_error("备份信息文件格式错误")
-        return
-    
-    # 确认回滚
-    print_warning(f"即将回滚redis到版本 {backup_info['version']}")
-    print_warning("这将覆盖当前的redis安装")
-    if not confirm_yes_no(f"即将回滚redis到版本 {backup_info['version']}\n这将覆盖当前的redis安装\n确认回滚？", default=False):
-        print_warning("取消回滚操作")
-        return
-    
-    print_info("开始回滚redis...")
-    
-    # 停止redis服务
-    print_info("停止redis服务...")
-    output, status = run_command(client, 'systemctl stop redis 2>/dev/null || pkill redis 2>/dev/null || true')
-    
-    # 恢复redis二进制文件
-    if backup_info.get('redis_binary'):
-        print_info("恢复redis二进制文件...")
-        output, status = run_command(client, f'cp -a {selected_backup}/redis /usr/bin/redis')
-        if status != 0:
-            print_error("恢复redis二进制文件失败")
+        files = _redis_files(client)
+        version = _version(client, files)
+        timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        directory = f'{_BACKUPS}/redis_backup_{version}_{timestamp}'
+        info = dict(format=2, version=version, timestamp=timestamp, backup_dir=directory,
+                    files=files, sha256=_hashes(client, files), permissions=_permissions(client, files))
+        commands = [f'mkdir -p {_BACKUPS}', f'mkdir -m 700 {directory}']
+        commands.extend(f'cp -aT {path} {directory}/{name}' for name, path in files.items())
+        manifest = f'tee {directory}/backup_info.json'
+        print_info('\n'.join([*commands, manifest, json.dumps(info, indent=2)]))
+        if not confirm_yes_no('仅备份 Redis 程序、配置、密码环境和服务文件，确认执行？', default=False):
             return
-    
-    # 恢复安装目录
-    if backup_info.get('install_dirs'):
-        print_info("恢复redis安装目录...")
-        for install_dir in backup_info['install_dirs']:
-            dir_name = os.path.basename(install_dir)
-            output, status = run_command(client, f'cp -a {selected_backup}/{dir_name} {install_dir}')
-            if status != 0:
-                print_error(f"恢复安装目录失败: {install_dir}")
-                return
-    
-    # 恢复配置文件
-    if backup_info.get('config_files'):
-        print_info("恢复配置文件...")
-        for config_file in backup_info['config_files']:
-            rel_path = config_file.replace('/usr/local/', '')
-            backup_config_path = f"{selected_backup}/conf_{os.path.basename(rel_path)}"
-            output, error, status = run_command(client, f'cp -a {backup_config_path} {config_file}')
-            if status != 0:
-                print_error(f"恢复配置文件失败: {config_file}")
-                return
-    
-    # 恢复systemd服务文件
-    if backup_info.get('systemd_service'):
-        print_info("恢复systemd服务文件...")
-        output, error, status = run_command(client, f'cp -a {selected_backup}/redis.service /etc/systemd/system/')
-        if status == 0:
-            output, error, status = run_command(client, 'systemctl daemon-reload')
-    
-    # 验证回滚
-    print_info("验证回滚结果...")
-    output, error, status = run_command(client, r"redis-cli -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1")
-    if status == 0:
-        rolled_back_version = output.strip()
-        if rolled_back_version == backup_info['version']:
-            print_success(f"redis回滚成功！当前版本: {rolled_back_version}")
-            print_info("建议检查配置文件并手动启动redis服务")
-        else:
-            print_warning(f"版本不匹配，期望: {backup_info['version']}, 实际: {rolled_back_version}")
-    else:
-        print_error("回滚后redis无法正常启动")
-    
-    # 询问是否启动redis
-    if confirm_yes_no("是否启动redis服务？", default=False):
-        print_info("启动redis服务...")
-        output, status = run_command_live(client, 'systemctl start redis')
-        if status == 0:
-            print_success("redis服务启动成功")
-        else:
-            print_error("redis服务启动失败，请检查配置")
+        for command in commands:
+            _checked(client, command)
+        if _hashes(client, {name: f'{directory}/{name}' for name in files}) != info['sha256']:
+            raise ValueError('副本校验失败')
+        _checked(client, manifest, stdin_text=json.dumps(info) + '\n')
+        if _verify_backup(client, directory, files) != info:
+            raise ValueError('备份清单回读不一致')
+        print_info(f'Redis 备份已校验: {directory}')
+        return info
+    except Exception as exc:
+        print_error(f'Redis 备份失败: {exc}')
+
 
 def list_redis_backups(client):
-    print_info("查找redis备份...")
-    
-    output, error, status = run_command(client, "find /data/backups -maxdepth 1 -type d -name 'redis_backup_*' 2>/dev/null | sort -r")
-    if status != 0 or not output.strip():
-        print_warning("未找到任何redis备份")
+    try:
+        out = _checked(client, f"find {_BACKUPS} -maxdepth 1 -type d -name 'redis_backup_*'")
+        dirs = sorted((p for p in out.splitlines() if re.fullmatch(
+            r'/data/backups/redis_backup_[\w.-]+', p)), reverse=True)
+        for i, directory in enumerate(dirs, 1):
+            print_info(f'{i}. {directory}（选择后校验，旧版清单不支持自动回滚）')
+        if not dirs:
+            print_warning('未找到 Redis 备份')
+        return dirs
+    except Exception as exc:
+        print_error(f'读取 Redis 备份失败: {exc}')
+        return []
+
+
+def _restore_commands(info):
+    commands = []
+    for name, path in info['files'].items():
+        owner, group, mode = info['permissions'][name].split()
+        attrs = f'-o {owner} -g {group} -m {mode}'
+        commands.append(f"install -T {attrs} {info['backup_dir']}/{name} {path}")
+    return commands
+
+
+def _active(client, files):
+    if _checked(client, 'systemctl is-active redis.service') != 'active':
+        raise ValueError('Redis 服务状态异常')
+    pid = _checked(client, 'systemctl show -p MainPID --value redis.service')
+    if not re.fullmatch('[1-9][0-9]*', pid) or _checked(client, f'readlink /proc/{pid}/exe') != files['redis-server']:
+        raise ValueError('Redis 运行文件与安装路径不符')
+
+
+def _restore(client, info):
+    for command in _restore_commands(info):
+        _checked(client, command)
+    files = info['files']
+    if (_hashes(client, files) != info['sha256'] or _permissions(client, files) != info['permissions'] or
+            _redis_files(client) != files or
+            _version(client, files) != info['version']):
+        raise ValueError('恢复文件或版本校验失败')
+    _checked(client, 'systemctl daemon-reload')
+    _checked(client, 'systemctl restart redis.service')
+    _active(client, files)
+
+
+def rollback_redis(client):
+    dirs = list_redis_backups(client)
+    if not dirs:
         return
-    
-    backup_dirs = output.strip().split('\n')
-    print_success(f"找到 {len(backup_dirs)} 个备份:")
-    
-    for i, backup_dir in enumerate(backup_dirs, 1):
-        info_file = f"{backup_dir}/backup_info.json"
-        output, error, status = run_command(client, f'cat {info_file} 2>/dev/null')
-        if status == 0:
-            try:
-                backup_info = json.loads(output)
-                print(f"{i}. 版本: {backup_info['version']}, 时间: {backup_info['timestamp']}")
-                print(f"   目录: {backup_dir}")
-                if backup_info.get('install_dirs'):
-                    print(f"   安装目录: {', '.join(backup_info['install_dirs'])}")
-                print()
-            except:
-                print(f"{i}. {os.path.basename(backup_dir)} (信息文件损坏)")
-        else:
-            print(f"{i}. {os.path.basename(backup_dir)} (无信息文件)")
+    choice = menu_choice('选择 Redis 备份编号（0 取消）: ',
+                         valid_choices=[str(i) for i in range(len(dirs) + 1)], default='0')
+    if choice == '0':
+        return
+    try:
+        files = _redis_files(client)
+        directory = dirs[int(choice) - 1]
+        target = _verify_backup(client, directory, files)
+        if _permissions(client, files) != target['permissions']:
+            raise ValueError('备份与当前文件属主或权限不同，请人工核查')
+        _active(client, files)
+        if _hashes(client, files) == target['sha256'] and _version(client, files) == target['version']:
+            print_info('当前 Redis 文件和版本与备份一致，跳过回滚')
+            return
+        if not _checked(client, 'command -v install'):
+            raise ValueError('缺少 install')
+        print_warning('回滚前需备份当前文件，供失败时恢复')
+        original = backup_redis(client)
+        if not original or original['files'] != files:
+            return
+        for label, info in [('回滚', target), ('失败后恢复', original)]:
+            print_info(f"{label} Redis {info['version']}\n" + '\n'.join(_restore_commands(info)) +
+                       '\nsystemctl daemon-reload\nsystemctl restart redis.service')
+        if not confirm_yes_no('确认覆盖程序、配置、密码和服务文件并重启，失败时执行上述恢复？', default=False):
+            return
+        for info in (target, original):
+            if _verify_backup(client, info['backup_dir'], files) != info:
+                raise ValueError('备份发生变化')
+        if (_redis_files(client) != files or _hashes(client, files) != original['sha256'] or
+                _permissions(client, files) != original['permissions'] or original['permissions'] != target['permissions']):
+            raise ValueError('当前 Redis 文件发生变化')
+        _active(client, files)
+        try:
+            _restore(client, target)
+        except (Exception, KeyboardInterrupt) as exc:
+            print_error(f"回滚失败: {exc}，尝试从 {original['backup_dir']} 恢复")
+            _restore(client, original)
+            print_warning('已恢复并验证回滚前的 Redis 服务')
+            return
+        print_success(f"Redis 已回滚到 {target['version']}，服务运行中")
+    except (Exception, KeyboardInterrupt) as exc:
+        print_error(f'Redis 回滚未完成，请核查服务与备份: {exc}')
+
 
 def manage_redis(client):
     stable_status, info = get_stable_version("http://download.redis.io/releases/", "7.4")

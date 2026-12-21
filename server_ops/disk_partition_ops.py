@@ -98,135 +98,141 @@ def get_partition_path(disk, partition_number=1):
 
 
 def validate_mount_point(mount_point):
-    return mount_point.startswith("/") and ".." not in mount_point and not re.search(r"\s", mount_point)
+    return bool(re.fullmatch(r"(?:/[\w.-]+)+", mount_point) and
+                not {".", ".."}.intersection(mount_point.split("/")))
+
+
+def _probe(client, command):
+    out, err, status = run_command(client, command)
+    if status != 0 or err or not isinstance(out, str):
+        raise ValueError(f"无法确认状态: {command}")
+    return out.strip()
 
 
 def lvm_name_exists(client):
-    vg_out, _, _ = run_command(client, f"vgs --noheadings -o vg_name {shlex.quote(VG_NAME)} 2>/dev/null || true")
-    lv_out, _, _ = run_command(client, f"lvs --noheadings -o lv_name {shlex.quote(VG_NAME)}/{shlex.quote(LV_NAME)} 2>/dev/null || true")
-    return bool(vg_out.strip() or lv_out.strip())
+    # LV 名称仅在卷组内唯一。
+    names = _probe(client, "vgs --noheadings -o vg_name").splitlines()
+    if any(not re.fullmatch(r"[\w+.-]+", name.strip()) for name in names):
+        raise ValueError("卷组列表异常")
+    return VG_NAME in (name.strip() for name in names)
 
 
 def is_disk_in_use(client, disk_path):
-    """保守判断整盘是否已被使用，避免清空已有文件系统、LVM、RAID 或 swap。"""
-    quoted_disk = shlex.quote(disk_path)
-    checks = [
-        f"lsblk -nr -o MOUNTPOINT {quoted_disk} | awk 'NF {{print}}'",
-        f"blkid {quoted_disk} 2>/dev/null",
-        f"pvs --noheadings -o pv_name 2>/dev/null | grep -Fx {quoted_disk}",
-        f"swapon --noheadings --raw --show=NAME 2>/dev/null | grep -Fx {quoted_disk}",
-        f"mdadm --examine {quoted_disk} >/dev/null 2>&1 && echo RAID",
-        f"wipefs -n {quoted_disk} 2>/dev/null | awk 'NR > 1 {{print}}'",
-    ]
+    """True 已占用，False 未发现占用，检测异常抛错阻止写入。"""
+    if not re.fullmatch(r"/dev/(?!loop|sr|ram|fd)[a-zA-Z0-9_-]+", disk_path):
+        raise ValueError("磁盘路径异常")
+    rows = _probe(client, f"lsblk -nrpo NAME,TYPE,RO,MOUNTPOINT {disk_path}").splitlines()
+    if not rows or rows[0].split()[:2] != [disk_path, "disk"]:
+        raise ValueError("无法识别整盘")
+    if len(rows) > 1 or rows[0].split()[2:] != ["0"]:
+        return True
+    for cmd in ("pvs --noheadings -o pv_name", "swapon --noheadings --raw --show=NAME"):
+        for path in _probe(client, cmd).splitlines():
+            if not path.strip().startswith("/"):
+                raise ValueError(f"设备列表异常: {cmd}")
+            if path.strip() == disk_path:
+                return True
+    # wipefs 只列出签名，空盘退出码为 0，涵盖 RAID、分区表和文件系统。
+    return bool(_probe(client, f"wipefs --no-act --noheadings --output TYPE {disk_path}"))
 
-    for cmd in checks:
-        output, _, status = run_command(client, cmd)
-        if status == 0 and output.strip():
-            return True
-    return False
 
 def list_unmounted_disks(client):
-    print_info("正在查找未分区、未挂载且无已知占用签名的裸磁盘 ...")
+    disks = []
+    for row in _probe(client, "lsblk -dnro NAME,TYPE").splitlines():
+        name, kind = row.split()
+        if kind == "disk" and not name.startswith(("loop", "sr", "ram", "fd")):
+            disk = f"/dev/{name}"
+            if not is_disk_in_use(client, disk):
+                disks.append(disk)
+    return disks
 
-    # 列出所有磁盘及其子设备
-    lsblk_cmd = (
-        "lsblk -dn -o NAME,TYPE | awk '$2 == \"disk\" { print $1 }'"
-    )
-    output, _, _ = run_command(client, lsblk_cmd)
-    all_disks = output.strip().splitlines()
 
-    valid_disks = []
-
-    for disk in all_disks:
-        # 排除 loop、sr0、cdrom、ram 设备
-        if disk.startswith(("loop", "sr", "ram", "fd")):
-            continue
-
-        full_path = f"/dev/{disk}"
-
-        if is_disk_in_use(client, full_path):
-            continue
-
-        # 检查是否有分区存在
-        check_part_cmd = f"lsblk -nr {shlex.quote(full_path)} -o NAME | grep -Fxv {shlex.quote(disk)}"
-        part_output, _, _ = run_command(client, check_part_cmd)
-
-        if not part_output.strip():
-            valid_disks.append(full_path)
-
-    return valid_disks
+def _check_mount(client, path):
+    if not validate_mount_point(path) or _probe(client, f"realpath -m {path}") != path:
+        raise ValueError("挂载路径无效或包含符号链接")
+    mounts = _probe(client, "findmnt -rn -o TARGET").splitlines()
+    if '/' not in mounts or path in mounts:
+        raise ValueError("挂载点已使用")
+    for line in _probe(client, "cat /etc/fstab").splitlines():
+        fields = line.partition("#")[0].split()
+        if fields and (len(fields) < 4 or fields[1] == path or fields[0] in (
+                f"/dev/{VG_NAME}/{LV_NAME}", f"/dev/mapper/{VG_NAME}-{LV_NAME}")):
+            raise ValueError("挂载点已在 fstab 中登记")
+    parent = path.rpartition('/')[0] or '/'
+    _probe(client, f"test -d {parent}")
+    _probe(client, f"test -w {parent}")
+    out, err, status = run_command(client, f"test -e {path}")
+    if status not in (0, 1) or err or out:
+        raise ValueError("无法检测挂载目录")
+    if status == 0:
+        _probe(client, f"test -d {path}")
+        if _probe(client, f"find {path} -mindepth 1 -maxdepth 1 -print -quit"):
+            raise ValueError("挂载目录非空")
 
 
 def create_lvm_and_mount(client, disk):
-    print_info(f"开始在 {disk} 上创建 LVM")
-    partition = get_partition_path(disk)
-
-    if is_disk_in_use(client, disk):
-        print_error(f"磁盘 {disk} 已检测到占用签名，取消操作")
-        return
-    if lvm_name_exists(client):
-        print_error(f"LVM 名称 /dev/{VG_NAME}/{LV_NAME} 已存在，取消操作以避免覆盖")
-        return
-
-    cmds = [
-        f"parted -s {shlex.quote(disk)} mklabel gpt",
-        f"parted -s {shlex.quote(disk)} mkpart primary 0% 100%",
-        f"partprobe {shlex.quote(disk)}",
-        f"pvcreate {shlex.quote(partition)}",
-        f"vgcreate {VG_NAME} {shlex.quote(partition)}",
-        f"lvcreate -n {LV_NAME} -l 100%FREE {VG_NAME}",
-        f"mkfs.xfs /dev/{VG_NAME}/{LV_NAME}",
-    ]
-
-    for cmd in cmds:
-        _, status = run_command_live(client, cmd)
-        if status != 0:
-            print_error(f"执行失败: {cmd}")
+    try:
+        if is_disk_in_use(client, disk):
+            raise ValueError(f"磁盘 {disk} 已使用")
+        identity = f"lsblk -bdnro MAJ:MIN,SIZE,SERIAL,WWN {disk}"
+        device = _probe(client, identity)
+        if not re.fullmatch(r"\d+:\d+\s+[1-9]\d*(?: .*?)?", device):
+            raise ValueError("磁盘标识异常")
+        partition = get_partition_path(disk)
+        volume = f"/dev/{VG_NAME}/{LV_NAME}"
+        commands = [
+            f"parted -s {disk} mklabel gpt",
+            f"parted -s {disk} mkpart primary 0% 100%",
+            f"partprobe {disk}",
+            f"pvcreate {partition}",
+            f"vgcreate {VG_NAME} {partition}",
+            f"lvcreate -n {LV_NAME} -l 100%FREE {VG_NAME}",
+            f"mkfs.xfs {volume}",
+        ]
+        path = None
+        if confirm_yes_no("格式化后是否挂载？", default=False):
+            path = input("请输入挂载点(/data): ").strip() or "/data"
+            _check_mount(client, path)
+            commands.extend([f"mkdir -p {path}", f"mount {volume} {path}"])
+        auto = path and confirm_yes_no("是否开机自动挂载？", default=False)
+        for tool in dict.fromkeys(cmd.split()[0] for cmd in commands):
+            if not _probe(client, f"command -v {tool}"):
+                raise ValueError(f"缺少 {tool}")
+        if auto:
+            _probe(client, "test -w /etc/fstab")
+            _probe(client, "command -v tee")
+        print_warning(f"{disk} ({device}) 将清空全部数据，包括无法识别的裸数据")
+        print_info("\n".join(commands))
+        if auto:
+            line = f"{volume} {path} xfs defaults 0 0"
+            print_info(f"tee -a /etc/fstab 追加 {line}")
+        if not confirm_yes_no("确认清盘并执行以上操作？", default=False):
             return
-    
-    if not confirm_yes_no("新磁盘已分区并创建 LVM，是否挂载？", default=False):
-        return
-    
-    mount_point = input("请输入挂载点(/data): ").strip() or "/data"
-    if not validate_mount_point(mount_point):
-        print_error("挂载点必须是绝对路径，且不能包含空白字符")
-        return
+        if path:
+            _check_mount(client, path)
+        if lvm_name_exists(client) or is_disk_in_use(client, disk) or _probe(client, identity) != device:
+            raise ValueError("卷组已存在、磁盘占用或设备发生变化")
+        for cmd in commands:
+            _, status = run_command_live(client, cmd)
+            if status != 0:
+                raise ValueError(f"执行失败: {cmd}，请检查已完成的步骤")
+        if auto:
+            out, err, status = run_command(client, "tee -a /etc/fstab", stdin_text=f"\n{line}\n")
+            if status != 0 or err or out != line or line not in _probe(client, "cat /etc/fstab").splitlines():
+                raise ValueError("写入 /etc/fstab 失败")
+        print_success(f"{disk} 已创建 LVM" + (f" 并挂载到 {path}" if path else ""))
+    except Exception as exc:
+        print_error(f"初始化中止: {exc}")
 
-    uuid, _, status = run_command(client, f"blkid -s UUID -o value /dev/{VG_NAME}/{LV_NAME}")
-    if status != 0:
-        print_error("获取 UUID 失败")
-        return
-    
-    cmds = [
-        f"mkdir -p {shlex.quote(mount_point)}",
-        f"mount UUID={uuid.strip()} {shlex.quote(mount_point)}",
-    ]
-
-    for cmd in cmds:
-        _, status = run_command_live(client, cmd)
-        if status != 0:
-            print_error(f"执行失败: {cmd}")
-            return
-
-    if confirm_yes_no("是否开机自动挂载？", default=False):
-        fstab_line = f"UUID={uuid.strip()} {mount_point} xfs defaults 0 0"
-        exists, _, _ = run_command(client, f"grep -F {shlex.quote('UUID=' + uuid.strip())} /etc/fstab >/dev/null 2>&1 && echo YES || echo NO")
-        if exists.strip() == "YES":
-            print_warning("/etc/fstab 中已存在该 UUID，跳过重复写入")
-            print_success(f"{disk} 已完成 LVM 创建并挂载到 {mount_point}")
-            return
-        _, status = run_command_live(client, f"echo {shlex.quote(fstab_line)} >> /etc/fstab")
-        if status != 0:
-            print_error("写入 /etc/fstab 失败")
-            return
-        print_success("已写入 /etc/fstab，配置为开机自动挂载")
-
-    print_success(f"{disk} 已完成 LVM 创建并挂载到 {mount_point}")
 
 def manage_disk_partition(client):
     print(Fore.BLUE + "\n=== 磁盘分区与挂载配置 ===")
 
-    unmounted_disks = list_unmounted_disks(client)
+    try:
+        unmounted_disks = list_unmounted_disks(client)
+    except Exception as exc:
+        print_error(f"检测中止: {exc}")
+        return
     if not unmounted_disks:
         print_warning("未找到可用的未挂载磁盘")
         return
@@ -241,7 +247,4 @@ def manage_disk_partition(client):
         return
 
     disk = unmounted_disks[int(choice) - 1]
-    if confirm_yes_no(f"⚠️ 确定要对 {disk} 分区并清空其数据？", default=False):
-        create_lvm_and_mount(client, disk)
-    else:
-        print_warning("已取消该磁盘处理")
+    create_lvm_and_mount(client, disk)

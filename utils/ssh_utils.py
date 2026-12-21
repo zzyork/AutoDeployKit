@@ -145,10 +145,14 @@ def close_ssh_client(client):
             _close_one(proxy_client)
 
 
-def run_command(client, command, strip_output=True, *, elevate=True):
+def run_command(client, command, strip_output=True, *, elevate=True, stdin_text=None):
     """默认加载环境并提权；elevate=False 使用登录用户原样执行命令。"""
     full_command = _build_remote_command(client, command, elevate=elevate)
     stdin, stdout, stderr = client.exec_command(full_command)
+    if stdin_text is not None:
+        stdin.write(stdin_text.encode('utf-8'))
+        stdin.flush()
+        stdin.channel.shutdown_write()
     out = stdout.read().decode()
     err = stderr.read().decode().strip()
     status = stdout.channel.recv_exit_status()

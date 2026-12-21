@@ -220,274 +220,190 @@ def upgrade_mysql8(client, version=None):
     #             print_error("mysql服务重启失败，请检查配置")
     #             print_warning("如果需要，可以使用回滚功能恢复到之前版本")
 
-def backup_mysql(client):
-    """备份当前mysql安装，用于回滚"""
-    print_info("开始备份当前mysql安装...")
-    
-    # 获取当前版本信息
-    current_version = get_mysql_server_version(client)
-    if not current_version:
-        print_error("无法获取当前 MySQL 服务端版本信息")
-        return None
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_dir = f"/data/backups/mysql_backup_{current_version}_{timestamp}"
-    
-    print_info(f"创建备份目录: {backup_dir}")
-    
-    # 创建备份目录
-    output, error, status = run_command(client, f'mkdir -p {backup_dir}')
-    if status != 0:
-        print_error(f"创建备份目录失败: {backup_dir}")
-        return None
-    
-    # 备份mysql二进制文件
-    print_info("备份mysql二进制文件...")
-    output, status = run_command_live(client, 'which mysql')
-    if status == 0:
-        mysql_binary = output.strip()
-        output, error, status = run_command(client, f'cp -a {mysql_binary} {backup_dir}/mysql')
-        if status != 0:
-            print_error("备份mysql二进制文件失败")
-            return None
-    else:
-        print_error("无法找到mysql二进制文件路径")
-        return None
-    
-    # 备份mysql安装目录
-    print_info("备份mysql安装目录...")
-    install_dirs = []
-    output, error, status = run_command(client, 'find /usr/local -maxdepth 1 -name "mysql*" -type d')
-    if status == 0 and output.strip():
-        install_dirs = output.strip().split('\n')
-        for install_dir in install_dirs:
-            if install_dir.strip():
-                dir_name = os.path.basename(install_dir.strip())
-                output, status = run_command_live(client, f'cp -a {install_dir} {backup_dir}/{dir_name}')
-                if status != 0:
-                    print_error(f"备份安装目录失败: {install_dir}")
-                    return None
-    
-    # 备份配置文件
-    print_info("备份配置文件...")
-    config_files = []
-    
-    # 备份my.cnf
-    output, error, status = run_command(client, 'test -f /etc/my.cnf')
-    if status == 0:
-        config_files.append('/etc/my.cnf')
-        output, status = run_command_live(client, f'cp -a /etc/my.cnf {backup_dir}/')
-        if status != 0:
-            print_error("备份my.cnf文件失败")
-            return None
-    
-    # 备份其他可能的配置文件
-    output, error, status = run_command(client, 'find /etc -name "*.cnf" -type f 2>/dev/null | grep mysql')
-    if status == 0 and output.strip():
-        mysql_configs = output.strip().split('\n')
-        for config_file in mysql_configs:
-            if config_file.strip() and config_file.strip() != '/etc/my.cnf':
-                config_files.append(config_file.strip())
-                config_name = os.path.basename(config_file.strip())
-                output, status = run_command_live(client, f'cp -a {config_file.strip()} {backup_dir}/{config_name}')
-                if status != 0:
-                    print_error(f"备份配置文件失败: {config_file.strip()}")
-                    return None
-    
-    # 备份systemd服务文件
-    print_info("备份systemd服务文件...")
-    output, error, status = run_command(client, 'test -f /etc/systemd/system/mysqld.service')
-    if status == 0:
-        output, status = run_command_live(client, f'cp -a /etc/systemd/system/mysqld.service {backup_dir}/')
-        if status != 0:
-            print_error("备份systemd服务文件失败")
-            return None
-    
-    # 备份数据目录（可选，询问用户）
-    data_dirs = []
-    if confirm_yes_no("是否备份数据目录（可能很大，建议单独备份）？", default=False):
-        print_info("备份数据目录...")
-        # 常见的数据目录位置
-        possible_data_dirs = ['/data/mysql', '/var/lib/mysql', '/usr/local/mysql/data']
-        for data_dir in possible_data_dirs:
-            output, error, status = run_command(client, f'test -d {data_dir}')
-            if status == 0:
-                data_dirs.append(data_dir)
-                dir_name = os.path.basename(data_dir)
-                output, status = run_command_live(client, f'cp -a {data_dir} {backup_dir}/data_{dir_name}')
-                if status != 0:
-                    print_error(f"备份数据目录失败: {data_dir}")
-                    return None
-    
-    # 创建备份信息文件
-    backup_info = {
-        "version": current_version,
-        "timestamp": timestamp,
-        "backup_dir": backup_dir,
-        "mysql_binary": mysql_binary if 'mysql_binary' in locals() else None,
-        "install_dirs": install_dirs,
-        "config_files": config_files,
-        "systemd_service": "/etc/systemd/system/mysqld.service",
-        "data_dirs": data_dirs
-    }
-    
-    backup_info_file = f"{backup_dir}/backup_info.json"
-    backup_info_json = json.dumps(backup_info, indent=2, ensure_ascii=False)
-    
-    # 写入备份信息文件
-    output, error, status = run_command(client, f'cat > {backup_info_file} << EOF\n{backup_info_json}\nEOF')
-    if status != 0:
-        print_error("创建备份信息文件失败")
-        return None
-    
-    print_success(f"mysql备份完成！备份目录: {backup_dir}")
-    return backup_info
+_BACKUP_ROOT = '/data/backups'
+_MYSQL_CONFIG = {'my.cnf': '/etc/my.cnf', 'mysqld.service': '/etc/systemd/system/mysqld.service'}
+_COPY = 'cp -T --preserve=mode,ownership,timestamps'
 
-def rollback_mysql(client):
-    """回滚mysql到之前的版本"""
-    print_info("查找可用的mysql备份...")
-    
-    # 查找备份目录
-    output, error, status = run_command(client, "find /data/backups -maxdepth 1 -type d -name 'mysql_backup_*' 2>/dev/null | sort -r")
-    if status != 0 or not output.strip():
-        print_warning("未找到任何mysql备份")
-        return
-    
-    backup_dirs = output.strip().split('\n')
-    print_info("找到以下备份:")
-    for i, backup_dir in enumerate(backup_dirs, 1):
-        # 读取备份信息
-        info_file = f"{backup_dir}/backup_info.json"
-        output, error, status = run_command(client, f'cat {info_file} 2>/dev/null')
-        if status == 0:
-            try:
-                backup_info = json.loads(output)
-                print(f"{i}. 版本: {backup_info['version']}, 时间: {backup_info['timestamp']}")
-            except:
-                print(f"{i}. {os.path.basename(backup_dir)} (信息文件损坏)")
-        else:
-            print(f"{i}. {os.path.basename(backup_dir)} (无信息文件)")
-    
-    choice = menu_choice("\n请选择要回滚到的备份编号 (0取消): ", valid_choices=[str(i) for i in range(len(backup_dirs) + 1)], default="0")
-    if choice == "0":
-        print_warning("取消回滚操作")
-        return
-    
-    selected_backup = backup_dirs[int(choice) - 1]
-    print_info(f"选择备份: {selected_backup}")
-    
-    # 读取备份信息
-    info_file = f"{selected_backup}/backup_info.json"
-    output, error, status = run_command(client, f'cat {info_file}')
-    if status != 0:
-        print_error("无法读取备份信息文件")
-        return
-    
+
+def _checked(client, command, **kwargs):
+    out, err, status = run_command(client, command, **kwargs)
+    if status != 0 or err or not isinstance(out, str):
+        raise ValueError(f'命令失败或返回异常 {command}')
+    return out.strip()
+
+
+def _layout(client, config):
+    text = _checked(client, f"cat {config['my.cnf']}")
+    if re.search(r'(?m)^\s*!include', text):
+        raise ValueError('存在外部配置，无法确认完整的 MySQL 目录布局')
+    paths = []
+    for key in ('basedir', 'datadir'):
+        values = re.findall(rf'(?im)^\s*{key}\s*=\s*(.*)$', text)
+        if len(values) != 1 or not re.fullmatch(r'(?:/[\w.+-]+)+', values[0]):
+            raise ValueError(f'无法确认 {key}')
+        path = values[0]
+        if _checked(client, f'readlink -e {path}') != path:
+            raise ValueError(f'{key} 路径异常')
+        paths.append(path)
+    base, data = paths
+    programs = {name: f'{base}/bin/{name}' for name in ('mysqld', 'mysql')}
+    unit = _checked(client, f"cat {config['mysqld.service']}")
+    starts = re.findall(r'(?m)^\s*ExecStart\s*=\s*(.*)$', unit)
+    if starts != [f"{programs['mysqld']} --defaults-file=/etc/my.cnf --user=mysql"]:
+        raise ValueError('服务启动路径与项目配置不一致')
+    for path in (*programs.values(), *_MYSQL_CONFIG.values(), _BACKUP_ROOT):
+        if path == data or path.startswith(data + '/'):
+            raise ValueError('文件或备份路径位于数据库数据目录内')
+    if data.startswith(_BACKUP_ROOT + '/') or _checked(client, f'realpath -m {_BACKUP_ROOT}') != _BACKUP_ROOT:
+        raise ValueError('备份根目录与数据目录冲突或包含符号链接')
+    return programs, data
+
+
+def _fingerprints(client, files):
+    result = {}
+    for name, path in files.items():
+        if _checked(client, f'readlink -e {path}') != path:
+            raise ValueError(f'文件缺失或路径重定向 {path}')
+        _checked(client, f'test -f {path}')
+        _checked(client, f'test -s {path}')
+        if name in ('mysqld', 'mysql'):
+            _checked(client, f'test -x {path}')
+        attrs = _checked(client, f"stat -c '%h %u %g %a' {path}")
+        digest = _checked(client, f'sha256sum {path}').split()
+        if (not re.fullmatch(r'1 [0-9]+ [0-9]+ [0-7]{3}', attrs) or len(digest) != 2 or
+                digest[1] != path or not re.fullmatch('[a-f0-9]{64}', digest[0])):
+            raise ValueError(f'文件链接数、权限或摘要异常 {path}')
+        result[name] = [attrs, digest[0]]
+    return result
+
+
+def _verify_mysql(client, directory, programs, data):
+    info = json.loads(_checked(client, f'cat {directory}/backup_info.json'))
+    if (not isinstance(info, dict) or info.get('format') != 2 or info.get('database_included') is not False
+            or 'data_dirs' in info or info.get('programs') != programs or info.get('config') != _MYSQL_CONFIG
+            or info.get('backup_dir') != directory or not re.fullmatch(r'\d+\.\d+\.\d+', info.get('version', ''))
+            or directory != f"{_BACKUP_ROOT}/mysql_backup_{info['version']}_{info.get('timestamp')}"):
+        raise ValueError('旧备份、清单异常或安装布局不同，禁止自动恢复')
+    copies = {name: f'{directory}/{name}' for name in programs | _MYSQL_CONFIG}
+    if _fingerprints(client, copies) != info.get('fingerprints') or _layout(client, copies) != (programs, data):
+        raise ValueError('备份文件损坏或数据库路径不匹配')
+    return info
+
+
+def backup_mysql(client):
     try:
-        backup_info = json.loads(output)
-    except:
-        print_error("备份信息文件格式错误")
-        return
-    
-    # 确认回滚
-    print_warning(f"即将回滚mysql到版本 {backup_info['version']}")
-    print_warning("这将覆盖当前的mysql安装")
-    if not confirm_yes_no(f"即将回滚mysql到版本 {backup_info['version']}\n这将覆盖当前的mysql安装\n确认回滚？", default=False):
-        print_warning("取消回滚操作")
-        return
-    
-    print_info("开始回滚mysql...")
-    
-    # 停止mysql服务
-    print_info("停止mysql服务...")
-    output, status = run_command_live(client, 'systemctl stop mysqld 2>/dev/null || pkill mysqld 2>/dev/null || true')
-    
-    # 恢复mysql二进制文件
-    if backup_info.get('mysql_binary'):
-        print_info("恢复mysql二进制文件...")
-        output, status = run_command_live(client, f'cp -a {selected_backup}/mysql /usr/bin/mysql')
-        if status != 0:
-            print_error("恢复mysql二进制文件失败")
+        programs, data = _layout(client, _MYSQL_CONFIG)
+        files = programs | _MYSQL_CONFIG
+        fingerprints = _fingerprints(client, files)
+        version = get_mysql_server_version(client, binary=programs['mysqld'])
+        if not version:
+            raise ValueError('无法获取 MySQL 服务端版本')
+        stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        directory = f'{_BACKUP_ROOT}/mysql_backup_{version}_{stamp}'
+        info = dict(format=2, database_included=False, programs=programs, config=_MYSQL_CONFIG,
+                    version=version, backup_dir=directory, timestamp=stamp, fingerprints=fingerprints)
+        commands = [f'mkdir -p {_BACKUP_ROOT}', f'mkdir -m 700 {directory}']
+        commands.extend(f'{_COPY} {path} {directory}/{name}' for name, path in files.items())
+        manifest = f'tee {directory}/backup_info.json'
+        print_info('\n'.join([*commands, manifest, json.dumps(info, indent=2)]))
+        if not confirm_yes_no('仅备份 MySQL 程序和配置，不含数据库数据，确认执行？', default=False):
             return
-    
-    # 恢复安装目录
-    if backup_info.get('install_dirs'):
-        print_info("恢复mysql安装目录...")
-        for install_dir in backup_info['install_dirs']:
-            dir_name = os.path.basename(install_dir)
-            output, status = run_command_live(client, f'cp -a {selected_backup}/{dir_name} {install_dir}')
-            if status != 0:
-                print_error(f"恢复安装目录失败: {install_dir}")
-                return
-    
-    # 恢复配置文件
-    if backup_info.get('config_files'):
-        print_info("恢复配置文件...")
-        for config_file in backup_info['config_files']:
-            if config_file == '/etc/my.cnf':
-                output, status = run_command_live(client, f'cp -a {selected_backup}/my.cnf {config_file}')
-            else:
-                config_name = os.path.basename(config_file)
-                output, status = run_command_live(client, f'cp -a {selected_backup}/{config_name} {config_file}')
-            if status != 0:
-                print_error(f"恢复配置文件失败: {config_file}")
-                return
-    
-    # 恢复systemd服务文件
-    if backup_info.get('systemd_service'):
-        print_info("恢复systemd服务文件...")
-        output, status = run_command_live(client, f'cp -a {selected_backup}/mysqld.service /etc/systemd/system/')
-        if status == 0:
-            output, status = run_command_live(client, 'systemctl daemon-reload')
-    
-    # 验证回滚
-    print_info("验证回滚结果...")
-    rolled_back_version = get_mysql_server_version(client)
-    if rolled_back_version:
-        if rolled_back_version == backup_info['version']:
-            print_success(f"mysql回滚成功！当前版本: {rolled_back_version}")
-            print_info("建议检查配置文件并手动启动mysql服务")
-        else:
-            print_warning(f"版本不匹配，期望: {backup_info['version']}, 实际: {rolled_back_version}")
-    else:
-        print_error("无法验证回滚后的 MySQL 服务端版本")
-    
-    # 询问是否启动mysql
-    if confirm_yes_no("是否启动mysql服务？", default=False):
-        print_info("启动mysql服务...")
-        output, status = run_command_live(client, 'systemctl start mysqld')
-        if status == 0:
-            print_success("mysql服务启动成功")
-        else:
-            print_error("mysql服务启动失败，请检查配置")
+        if _layout(client, _MYSQL_CONFIG) != (programs, data):
+            raise ValueError('目录布局已变化')
+        for cmd in commands:
+            _checked(client, cmd)
+        copies = {name: f'{directory}/{name}' for name in files}
+        if _fingerprints(client, copies) != fingerprints:
+            raise ValueError('备份副本校验失败')
+        _checked(client, manifest, stdin_text=json.dumps(info) + '\n')
+        if _verify_mysql(client, directory, programs, data) != info:
+            raise ValueError('备份清单回读异常')
+        print_info(f'MySQL 程序和配置已备份至 {directory}，不含数据库数据')
+        return info
+    except Exception as exc:
+        print_error(f'MySQL 备份失败 {exc}')
+
 
 def list_mysql_backups(client):
-    print_info("查找mysql备份...")
-    
-    output, error, status = run_command(client, "find /data/backups -maxdepth 1 -type d -name 'mysql_backup_*' 2>/dev/null | sort -r")
-    if status != 0 or not output.strip():
-        print_warning("未找到任何mysql备份")
+    try:
+        out = _checked(client, f"find {_BACKUP_ROOT} -maxdepth 1 -type d -name 'mysql_backup_*'")
+        dirs = sorted((path for path in out.splitlines() if re.fullmatch(
+            r'/data/backups/mysql_backup_[\w.-]+', path)), reverse=True)
+        print_info('仅支持新版程序或配置恢复，数据库数据需单独备份和恢复')
+        for i, directory in enumerate(dirs, 1):
+            print_info(f'{i}. {directory}（选择后校验）')
+        if not dirs:
+            print_warning('未找到 MySQL 备份')
+        return dirs
+    except Exception as exc:
+        print_error(f'读取 MySQL 备份失败 {exc}')
+        return []
+
+
+def _require_offline(client):
+    state = _checked(client, 'systemctl show -p ActiveState --value mysqld.service')
+    if state != 'inactive':
+        raise ValueError('仅支持在 mysqld.service 已停止时恢复文件')
+    out, err, status = run_command(client, 'pgrep -x mysqld')
+    if status != 1 or out or err:
+        raise ValueError('存在 mysqld 进程或无法确认进程状态')
+
+
+def _restore_mysql(client, info, files):
+    for name, path in files.items():
+        _checked(client, f"{_COPY} {info['backup_dir']}/{name} {path}")
+    if _fingerprints(client, files) != {name: info['fingerprints'][name] for name in files}:
+        raise ValueError('恢复文件校验失败')
+    if 'mysqld' in files and get_mysql_server_version(client, files['mysqld']) != info['version']:
+        raise ValueError('恢复后服务端版本不匹配')
+
+
+def rollback_mysql(client):
+    dirs = list_mysql_backups(client)
+    if not dirs:
         return
-    
-    backup_dirs = output.strip().split('\n')
-    print_success(f"找到 {len(backup_dirs)} 个备份:")
-    
-    for i, backup_dir in enumerate(backup_dirs, 1):
-        info_file = f"{backup_dir}/backup_info.json"
-        output, error, status = run_command(client, f'cat {info_file} 2>/dev/null')
-        if status == 0:
-            try:
-                backup_info = json.loads(output)
-                print(f"{i}. 版本: {backup_info['version']}, 时间: {backup_info['timestamp']}")
-                print(f"   目录: {backup_dir}")
-                if backup_info.get('install_dirs'):
-                    print(f"   安装目录: {', '.join(backup_info['install_dirs'])}")
-                if backup_info.get('data_dirs'):
-                    print(f"   数据目录: {', '.join(backup_info['data_dirs'])}")
-                print()
-            except:
-                print(f"{i}. {os.path.basename(backup_dir)} (信息文件损坏)")
-        else:
-            print(f"{i}. {os.path.basename(backup_dir)} (无信息文件)")
+    choice = menu_choice('选择备份编号（0 取消）', valid_choices=[str(i) for i in range(len(dirs) + 1)], default='0')
+    if choice == '0':
+        return
+    scope = menu_choice('1 恢复程序，2 恢复配置，0 取消', valid_choices=['1', '2', '0'], default='0')
+    if scope == '0':
+        return
+    try:
+        programs, data = _layout(client, _MYSQL_CONFIG)
+        target = _verify_mysql(client, dirs[int(choice) - 1], programs, data)
+        files = programs if scope == '1' else _MYSQL_CONFIG
+        _require_offline(client)
+        if _fingerprints(client, files) == {name: target['fingerprints'][name] for name in files}:
+            print_info('所选文件与备份相同，跳过恢复')
+            return
+        print_warning('先备份当前文件，供中途失败时恢复')
+        original = backup_mysql(client)
+        if not original:
+            return
+        for label, info in [('恢复', target), ('失败后还原', original)]:
+            print_info(f"{label} MySQL {info['version']}")
+            for name, path in files.items():
+                print_info(f"{_COPY} {info['backup_dir']}/{name} {path}")
+        if not confirm_yes_no('仅覆盖所选文件，数据库数据需独立备份。确认已检查版本兼容性并执行？', default=False):
+            return
+        for info in (target, original):
+            if _verify_mysql(client, info['backup_dir'], programs, data) != info:
+                raise ValueError('备份已变化')
+        if _layout(client, _MYSQL_CONFIG) != (programs, data) or _fingerprints(client, programs | _MYSQL_CONFIG) != original['fingerprints']:
+            raise ValueError('当前安装或配置已变化')
+        _require_offline(client)
+        try:
+            _restore_mysql(client, target, files)
+        except (Exception, KeyboardInterrupt) as exc:
+            print_error(f"恢复失败 {exc}，尝试还原 {original['backup_dir']}")
+            _require_offline(client)
+            _restore_mysql(client, original, files)
+            print_warning('已还原操作前的文件')
+            return
+        print_success('所选文件已恢复并校验。服务仍需人工核查版本、依赖和配置后启动。')
+    except (Exception, KeyboardInterrupt) as exc:
+        print_error(f'MySQL 文件恢复未完成，请检查当前文件和备份 {exc}')
+
 
 def manage_mysql(client):
     lts_version = ""
@@ -532,8 +448,8 @@ def manage_mysql(client):
             if lts_version:
                 print_info("MySQL 8.0 最新版本为：" + lts_version)
                 print("1. 升级 MySQL 到最新 8.0 版本")
-            print("2. 备份当前 Mysql 版本")
-            print("3. 回滚 Mysql 到之前版本")
+            print("2. 备份 MySQL 程序和配置（数据库数据需独立备份）")
+            print("3. 离线恢复 MySQL 程序或配置文件")
             print("4. 查看所有备份")
             print("0. 返回/跳过")
             valid_choices = ['1', '2', '3', '4', '0'] if lts_version else ['2', '3', '4', '0']
