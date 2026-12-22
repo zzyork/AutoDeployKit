@@ -1,4 +1,5 @@
 import datetime
+import re
 import sys
 import threading
 from contextlib import contextmanager
@@ -9,6 +10,14 @@ init(autoreset=True)
 LOG_FILE = "output.log"
 _output_state = threading.local()
 _output_lock = threading.Lock()
+_sensitive = re.compile(
+    r'密码|口令|密钥|私钥|令牌|pass(?:[ _-]?(?:word|wd|phrase))|(?:^|[^a-z])(?:pass|pwd)(?![a-z])|'
+    r'secret|token|authorization|bearer|identified\s+by|(?:private|access|api|signing|client)[ _-]*key|'
+    r'rediscli_auth|credential|://[^/\s]*@|(?:database|db)[ _-]*(?:url|dsn)|connection[ _-]*string|'
+    r'(?:^|[^a-z])(?:auth|cookie|dsn|ak|sk)(?![a-z])|(?:mysql|redis-cli)\b.* -a\s|'
+    r'AKIA[A-Z0-9]{16}|AKID[0-9a-z]{16,}|LTAI[0-9a-z]{12,}|(?:mysql|mysqldump)\b.* -p\S',
+    re.I,
+)
 
 
 def _get_active_buffer():
@@ -52,8 +61,11 @@ def buffer_output():
 
 
 def log(msg):
+    msg = str(msg).strip()
+    if _sensitive.search(msg) or '\n' in msg or '\r' in msg or '执行失败：' in msg:
+        msg = '[敏感或多行内容已省略]'
     timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
+    with _output_lock, open(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(f"[{timestamp}] {msg}\n")
 
 

@@ -111,7 +111,7 @@ yum update -y
 
 ### 4.4 工具与依赖安装
 
-内部入口：`server_ops.pkg_ops.install_base_deps`、`install_base_tools`。当前为固定 dnf 包清单并使用 `--skip-broken`；只在实际清单及全部副作用符合本次确认范围时调用。需要自选清单、yum 或其他未实现分支时标为“内部功能待补齐”，不自行拼接安装命令。
+内部入口：`server_ops.pkg_ops.install_base_deps`、`install_base_tools`。当前按固定清单预览并复核 DNF 事务，完成后逐项查询 RPM 提供者；只在实际清单及全部副作用符合本次确认范围时调用。需要自选清单、yum 或其他未实现分支时标为“内部功能待补齐”，不自行拼接安装命令。
 
 下面按用途整理原始清单。每次先检查已安装版本和仓库中可用包名，再生成实际安装列表；包名不匹配时查证发行版对应名称，不让一个缺失包阻断整组而不说明。
 
@@ -250,7 +250,7 @@ mount <挂载点>
 
 ### 5.3 时钟与时区
 
-内部入口：`server_ops.system_optimize_ops.configure_ntpdate`。当前固定 `ntp.aliyun.com`，优先 ntpdate 并配置每日 3 点任务，后备 chrony 会尝试 makestep；不具备下述自定义时间源、渐进校时等完整控制。与已确认目标或时间安全要求不符时标为“内部功能待补齐”；时区设置也无独立菜单入口，不直接执行替代命令。
+内部入口：`server_ops.system_optimize_ops.configure_ntpdate`。当前固定 `ntp.aliyun.com`，优先保留运行中的同步服务，ntpdate 使用 -B 并配置每日 3 点任务，chrony 分支检查同步状态和时间源；尚未支持自定义时间源或控制已有 chrony 配置中的步进策略。与已确认目标或时间安全要求不符时标为“内部功能待补齐”；时区设置也无独立菜单入口，不直接执行替代命令。
 
 先检查 `timedatectl status`、现有 chronyd/ntpd/systemd-timesyncd 服务、配置及 root 定时任务；区分时区显示和 UTC 校时。系统时间偏差影响 HTTPS 时先提出校时方案，不通过跳过 TLS 验证处理。
 

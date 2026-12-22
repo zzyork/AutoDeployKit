@@ -14,7 +14,7 @@ RuntimeDirectory=mysql
 RuntimeDirectoryMode=0755
 
 # 确保目录权限
-ExecStartPre=/usr/bin/install -o mysql -g mysql -m 0755 -d ${MYSQL_DATA_DIR} ${MYSQL_LOG_DIR}
+ExecStartPre=/usr/bin/install -o mysql -g mysql -m 0750 -d ${MYSQL_DATA_DIR} ${MYSQL_LOG_DIR}
 
 ExecStart=${MYSQL_INSTALL_PATH}/bin/mysqld --defaults-file=/etc/my.cnf --user=mysql
 KillSignal=SIGTERM

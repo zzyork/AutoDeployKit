@@ -5,14 +5,29 @@ import json
 import datetime
 import shlex
 import posixpath
+from string import Template
 from colorama import Fore
-from utils.file_utils import CONFIG_DIR, upload_file_with_vars, get_stable_version, get_eol_date, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, prepare_config, upload_text, get_stable_version, get_eol_date, remote_download_or_upload
 from utils.output import print_info, print_error, print_success, print_warning
-from utils.ssh_utils import run_command, run_command_live
+from utils.ssh_utils import run_command, run_command_live, check_result
 from utils.choice import confirm_yes_no, menu_choice
+from utils.software_check import verify_enabled, verify_started, verify_unit
 
 
-NGINX_VERSION_CMD = r'nginx -v 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1'
+NGINX_VERSION_CMD = '/usr/bin/nginx -v'
+
+
+def _nginx_version(client, *, required=True):
+    for command in (NGINX_VERSION_CMD, '/usr/sbin/nginx -v', '/usr/local/nginx/sbin/nginx -v', 'nginx -v'):
+        out, err, code = check_result(run_command(client, command), (0, 127))
+        if code == 0:
+            match = re.fullmatch(r'(?:nginx version: nginx/)?(\d+\.\d+\.\d+)(?: .*)?', (out or err).strip())
+            if not match:
+                raise RuntimeError('无法解析 Nginx 版本')
+            return match[1]
+    if required:
+        raise RuntimeError('未找到 Nginx 可执行文件')
+    return ''
 
 
 def _validate_nginx_version(version):
@@ -98,6 +113,15 @@ def _copy_nginx_conf_dir(client, old_prefix, new_install_path):
         return False
     return True
 
+SERVICE_PATH = '/etc/systemd/system/nginx.service'
+
+
+def _prepare_template(client, name, target, **variables):
+    template = Template((CONFIG_DIR / 'nginx' / name).read_text(encoding='utf-8'))
+    content = template.safe_substitute(variables)
+    return content, prepare_config(client, target, content)
+
+
 def install_nginx(client, version=None):
 
     try:
@@ -123,34 +147,36 @@ def install_nginx(client, version=None):
         log_dir = str(log_dir).strip().replace('\\', '/')
         print_info("Nginx日志目录: " + log_dir + "\n")
         
-        print_info("开始安装Nginx " + version + "......\n")
+        if check_result(run_command(client, f'test -e {shlex.quote(install_path)}'), (0, 1))[2] == 0:
+            raise RuntimeError('Nginx 安装目录已存在，已中止新装，请核对已有部署')
+        conf_dir = posixpath.join(install_path, 'conf')
+        conf_path = posixpath.join(conf_dir, 'nginx.conf')
+        config = service = None
+        if confirm_yes_no("是否自动调整nginx.conf文件？", default=False):
+            config = _prepare_template(client, 'nginx.conf', conf_path,
+                                       NGINX_INSTALL_PATH=install_path, NGINX_LOG_DIR=log_dir)
+        if confirm_yes_no("是否配置systemd守护进程？", default=False):
+            service = _prepare_template(client, 'nginx.service', SERVICE_PATH, install_path=install_path)
 
+        print_info("开始安装Nginx " + version + "......\n")
         print_info("创建nginx用户")
-        _, status = run_command_live(client, "getent group nginx || groupadd nginx")
-        if status != 0:
-            print_error("创建nginx用户组失败")
-            return None
-        _, status = run_command_live(client, "id nginx &>/dev/null || useradd -r -m -d /home/nginx -g nginx nginx")
-        if status != 0:
-            print_error("创建nginx用户失败")
-            return None
+        if check_result(run_command(client, 'getent group nginx'), (0, 2))[2]:
+            check_result(run_command_live(client, 'groupadd nginx'))
+        if check_result(run_command(client, 'getent passwd nginx'), (0, 2))[2]:
+            check_result(run_command_live(client, 'useradd -r -m -d /home/nginx -g nginx nginx'))
         passwd_entry, _, status = run_command(client, "getent passwd nginx")
         fields = passwd_entry.strip().split(":")
         if status != 0 or len(fields) < 7 or not posixpath.isabs(fields[5]) or fields[5] == "/":
             print_error("无法确定nginx用户的home目录")
             return None
         home_dir = shlex.quote(fields[5])
-        _, status = run_command_live(
-            client, f"test -d {home_dir} || install -d -m 0750 -o nginx -g nginx {home_dir}"
-        )
-        if status != 0:
-            print_error("创建nginx用户home目录失败")
-            return None
+        if check_result(run_command(client, f'test -d {home_dir}'), (0, 1))[2]:
+            check_result(run_command_live(client, f'install -d -m 0750 -o nginx -g nginx {home_dir}'))
         print_success("创建nginx用户完成。\n")
 
         print_info("安装依赖")
-        run_command_live(client, 'dnf -y install make zlib zlib-devel gcc-c++ libtool pcre2-devel openssl-devel')
-        print_success("perl安装完成。\n")
+        check_result(run_command_live(client, 'dnf -y install make zlib zlib-devel gcc-c++ libtool pcre2-devel openssl-devel'))
+        print_success("安装依赖完成。")
 
         print_info("开始下载源码包并编译安装")
         local_path = os.path.join("packages", "nginx-" + version + ".tar.gz")
@@ -159,11 +185,15 @@ def install_nginx(client, version=None):
 
         if not remote_download_or_upload(client, url, local_path, remote_path):
             return None
+        check_result(run_command(client, f'mkdir -- {shlex.quote(install_path)}'))
+        # Nginx 安装规则会保留预先存在的 nginx.conf。
+        if config is not None:
+            check_result(run_command(client, f'mkdir -p -- {shlex.quote(conf_dir)}'))
+            upload_text(client, config[0], conf_path, sensitive=False, plan=config[1])
         cmds = [
             "tar zxf " + remote_path + " -C /usr/local/src/",
             "cd /usr/local/src/nginx-" + version + " && ./configure --prefix=" + shlex.quote(str(install_path)) + " --with-http_stub_status_module --with-http_gzip_static_module --with-http_realip_module --with-http_sub_module --with-http_ssl_module --with-http_v2_module --with-stream",
             "cd /usr/local/src/nginx-" + version + " && make && make install",
-            "ln -fs " + shlex.quote(str(posixpath.join(str(install_path).strip().replace('\\', '/'), "sbin", "nginx"))) + " /usr/bin/nginx",
             "mkdir -p " + shlex.quote(str(posixpath.join(str(install_path).strip().replace('\\', '/'), "conf", "conf.d"))),
         ]
 
@@ -176,32 +206,22 @@ def install_nginx(client, version=None):
                 break
 
         if cmd_status == 0:
-            current_version,_, _ = run_command(client, NGINX_VERSION_CMD)
-            current_version = current_version.strip() if current_version else ""
-            print_info("安装完成！当前nginx版本：" + current_version)
-            if confirm_yes_no("是否自动调整nginx.conf文件？", default=False):
-                local_path = os.path.join(CONFIG_DIR, "nginx", "nginx.conf")
-                remote_path = posixpath.join(str(install_path).strip().replace('\\', '/'), "conf", "nginx.conf")
-                upload_file_with_vars(client, local_path, remote_path, {'NGINX_INSTALL_PATH': install_path, 'NGINX_LOG_DIR': log_dir})
-                print_success("✓ nginx.conf配置完成\n")
-            if confirm_yes_no("\n是否配置systemd守护进程？", default=False):
-                local_path = os.path.join(CONFIG_DIR, "nginx", "nginx.service")
-                remote_path = "/etc/systemd/system/nginx.service"
-                upload_file_with_vars(client, local_path, remote_path, {'install_path': install_path})
-                
-                # 执行systemd相关命令
-                systemd_cmds = [
-                    "systemctl daemon-reload",
-                    f"mkdir -p {shlex.quote(str(log_dir))}",
-                    "systemctl enable --now nginx",
-                ]
-                for cmd in systemd_cmds:
-                    _, cmd_status = run_command_live(client, cmd)
-                    if cmd_status != 0:
-                        print_error(f"命令执行失败: {cmd}")
-                        break
-                else:
-                    print_success("✓ systemd守护进程配置完成\n")
+            if service is not None:
+                upload_text(client, service[0], SERVICE_PATH, sensitive=False, plan=service[1])
+            binary = shlex.quote(posixpath.join(install_path, 'sbin', 'nginx'))
+            check_result(run_command_live(client, f'ln -fs {binary} /usr/bin/nginx'))
+            if _nginx_version(client) != version:
+                raise RuntimeError('Nginx 版本与安装计划不符')
+            print_info('Nginx 程序版本验证通过：' + version)
+            if service is not None:
+                check_result(run_command_live(client, f'mkdir -p {shlex.quote(log_dir)}'))
+                check_result(run_command_live(client, f'{binary} -t -c {shlex.quote(conf_path)}'))
+                check_result(run_command_live(client, 'systemctl daemon-reload'))
+                verify_unit(client, 'nginx')
+                check_result(run_command_live(client, 'systemctl enable --now nginx'))
+                verify_enabled(client, 'nginx')
+                verify_started(client, 'nginx')
+                print_success('Nginx 配置、开机自启和运行状态验证通过')
 
     else:
         print_warning(f"返回上一级")
@@ -227,6 +247,9 @@ def upgrade_nginx(client, version=None):
     current_prefix = _get_nginx_prefix(client, current_binary)
     current_conf = _get_nginx_conf_path(client, current_binary, current_prefix)
 
+    install_path = "/usr/local/nginx" + '.'.join(version.split('.')[:2])
+    service = _prepare_template(client, 'nginx.service', SERVICE_PATH, install_path=install_path)
+
     # 先备份当前版本
     print_info("升级前备份当前nginx版本...")
     backup_info = backup_nginx(client)
@@ -242,8 +265,6 @@ def upgrade_nginx(client, version=None):
     local_path = os.path.join("packages", "nginx-" + version + ".tar.gz")
     url = "https://nginx.org/download/nginx-" + version + ".tar.gz"
     remote_path = "/usr/local/src/nginx-" + version + ".tar.gz"
-    install_path = "/usr/local/nginx" + '.'.join(version.split('.')[:2])
-
     if not remote_download_or_upload(client, url, local_path, remote_path, failure_message="本地上传也失败，中止升级"):
         return None
     
@@ -293,23 +314,12 @@ def upgrade_nginx(client, version=None):
             print_warning("请检查配置兼容性；如需恢复，可使用回滚功能")
             return None
 
-        output, link_status = run_command_live(client, f'ln -fs {shlex.quote(str(new_binary))} /usr/bin/nginx')
-        if link_status != 0:
-            print_error("更新/usr/bin/nginx软链接失败")
-            return None
+        # 重新检查预检后发生的并发变化，服务发布成功后才切换入口。
+        upload_text(client, service[0], SERVICE_PATH, sensitive=False, plan=service[1])
+        check_result(run_command_live(client, 'systemctl daemon-reload'))
+        check_result(run_command_live(client, f'ln -fs {shlex.quote(new_binary)} /usr/bin/nginx'))
 
-        if os.path.exists(os.path.join(CONFIG_DIR, "nginx", "nginx.service")):
-            print_info("更新systemd服务文件以指向新安装目录...")
-            local_service_path = os.path.join(CONFIG_DIR, "nginx", "nginx.service")
-            remote_service_path = "/etc/systemd/system/nginx.service"
-            upload_file_with_vars(client, local_service_path, remote_service_path, {'install_path': install_path})
-            _, reload_status = run_command_live(client, 'systemctl daemon-reload')
-            if reload_status != 0:
-                print_error("systemd daemon-reload失败，请手动检查nginx.service")
-                return None
-
-        current_version, _, status = run_command(client, NGINX_VERSION_CMD)
-        current_version = current_version.strip() if status == 0 and current_version else ""
+        current_version = _nginx_version(client)
         print_success(f"\n升级已完成！\n当前nginx版本: {current_version}")
         print_info("建议在非业务高峰期手动重启nginx")
         
@@ -319,12 +329,7 @@ def upgrade_nginx(client, version=None):
             output, status = run_command_live(client, 'systemctl restart nginx')
             if status == 0:
                 print_success("nginx服务重启成功")
-                current_version, _, version_status = run_command(client, NGINX_VERSION_CMD)
-                current_version = current_version.strip() if version_status == 0 and current_version else ""
-                if version_status == 0 and current_version:
-                    print_success("重启后当前Nginx版本：" + current_version)
-                else:
-                    print_warning("重启后未能获取Nginx当前版本，请手动检查")
+                print_success("重启后当前Nginx版本：" + _nginx_version(client))
             else:
                 print_error("nginx服务重启失败，请检查配置")
                 print_warning("如果需要，可以使用回滚功能恢复到之前版本")
@@ -364,15 +369,7 @@ def backup_nginx(client):
     systemd_service = None
     
     # 获取当前版本信息
-    output, error, status = run_command(client, NGINX_VERSION_CMD)
-    if status != 0:
-        print_error("无法获取当前nginx版本信息")
-        return None
-    
-    current_version = output.strip() if output else ""
-    if not re.fullmatch(r'\d+\.\d+\.\d+', current_version):
-        print_error('Nginx 版本异常')
-        return None
+    current_version = _nginx_version(client)
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup_dir = f"/data/backups/nginx_backup_{current_version}_{timestamp}"
     
@@ -582,20 +579,16 @@ def rollback_nginx(client):
         print_info("恢复systemd服务文件...")
         output, _, status = run_command(client, f'cp -a {shlex.quote(str(selected_backup))}/nginx.service /etc/systemd/system/')
         if status == 0:
-            output, _, status = run_command(client, 'systemctl daemon-reload')
+            check_result(run_command(client, 'systemctl daemon-reload'))
     
     # 验证回滚
     print_info("验证回滚结果...")
-    output, _, status = run_command(client, NGINX_VERSION_CMD)
-    if status == 0:
-        rolled_back_version = output.strip()
-        if rolled_back_version == backup_info['version']:
-            print_success(f"nginx回滚成功！当前版本: {rolled_back_version}")
-            print_info("建议检查配置文件并在业务低峰期重启nginx服务")
-        else:
-            print_warning(f"版本不匹配，期望: {backup_info['version']}, 实际: {rolled_back_version}")
-    else:
-        print_error("回滚后nginx无法正常启动")
+    rolled_back_version = _nginx_version(client)
+    if rolled_back_version != backup_info['version']:
+        print_error(f"版本不匹配，期望: {backup_info['version']}, 实际: {rolled_back_version}")
+        return False
+    print_success(f"nginx回滚成功！当前版本: {rolled_back_version}")
+    print_info("建议检查配置文件并在业务低峰期重启nginx服务")
     
     # 询问是否重启nginx
     if confirm_yes_no("是否立即重启nginx服务以应用回滚？", default=False):
@@ -646,16 +639,16 @@ def manage_nginx(client):
     
     print_info("Nginx最新stable版本为：" + stable_version)
     while True:
-        current_version, _, version_status = run_command(client, NGINX_VERSION_CMD)
-        current_version = current_version.strip() if version_status == 0 and current_version else ""
+        current_version = _nginx_version(client, required=False)
         print("=== Nginx软件管理 ===")
-        if version_status != 0 or not current_version or current_version == "":
+        if not current_version:
             print(f"1. 安装 Nginx 最新稳定版 {stable_version}")
             print("2. 安装其他版本的 Nginx（手动指定版本号）")
             print("0. 返回/跳过")
             choice = menu_choice("请选择操作编号: ", valid_choices=['1', '2', '0'], default="0")
             if choice == "1":
-                install_nginx(client, version=stable_version)
+                if install_nginx(client, version=stable_version) is False:
+                    return False
             elif choice == "2":
                 while True:
                     input_version = input(Fore.MAGENTA + "请输入要安装的Nginx版本号 (例如 1.28.1): ").strip()
@@ -667,7 +660,8 @@ def manage_nginx(client):
                 eol = get_eol_date("nginx", version)
                 if eol != "Unknown":
                     print_warning(f"注意: {eol}")
-                install_nginx(client, version=input_version)
+                if install_nginx(client, version=input_version) is False:
+                    return False
             elif choice == "0":
                 break
             else:

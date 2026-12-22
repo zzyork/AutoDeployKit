@@ -27,16 +27,21 @@ def _match_entries(pattern, filename):
     sections = config.sections()
     tokens = [pattern] if pattern in sections else pattern.split(',')
     entries = []
+    unmatched = []
     for token in dict.fromkeys(item.strip() for item in tokens if item.strip()):
+        before = len(entries)
         if token == 'all' or token in sections:
             for section in (sections if token == 'all' else [token]):
                 entries.extend((section, line) for line in config.items(section))
         else:
             matches = [(section, (token, config[section][token]))
                        for section in sections if token in config[section]]
-            if not matches:
-                print(f"警告：IP地址 '{token}' 在hosts文件中未找到")
             entries.extend(matches)
+        if len(entries) == before:
+            unmatched.append(token)
+    if unmatched:
+        print(f"错误：以下目标未匹配到主机，整批中止：{'、'.join(unmatched)}")
+        sys.exit(1)
     return entries
 
 def _resolve_hosts(pattern, filename):
@@ -60,6 +65,10 @@ def _resolve_hosts(pattern, filename):
                     if '=' not in item:
                         raise ValueError("参数必须使用 key=value 格式")
                     k, v = item.split("=", 1)
+                    if k == "proxy_key_file":
+                        k = "proxy_keyfile"
+                    if k.startswith("proxy") and k in params:
+                        raise ValueError("重复代理参数")
                     if k == "keyfile":
                         params["key_file"] = v
                     else:
@@ -192,23 +201,24 @@ def main():
 
     hosts = load_hosts(host_pattern)
 
-    clients = []
-    for entry in hosts:
-        try:
-            target_host = entry.get("vip") or entry['host']
-            client = ssh_connect(target_host, entry['user'], entry.get("password"), entry.get("key_file"), entry.get("port"), entry.get("proxy"), entry.get("proxy_user"), entry.get("proxy_password"), entry.get("proxy_keyfile"), entry.get("proxy_port"))
-            clients.append((entry['host'], client))
-        except Exception as e:
-            print(f"连接失败 {entry['host']}: {type(e).__name__}")
-
-    failed = len(hosts) - len(clients)
-    if failed:
-        print(f"连接成功 {len(clients)} 台，失败 {failed} 台")
-    if not clients and module_name != "server_check":
-        print("无可用连接，程序退出。")
-        sys.exit(1)
-
     try:
+        clients = []
+        for entry in hosts:
+            try:
+                target_host = entry.get("vip") or entry['host']
+                client = ssh_connect(target_host, entry['user'], entry.get("password"), entry.get("key_file"), entry.get("port"), entry.get("proxy"), entry.get("proxy_user"), entry.get("proxy_password"), entry.get("proxy_keyfile"), entry.get("proxy_port"))
+                clients.append((entry['host'], client))
+            except Exception as e:
+                if isinstance(e, ValueError):
+                    print("请检查 SSH 地址、端口及跳板机认证配置")
+                print(f"连接失败 {entry['host']}: {type(e).__name__}")
+
+        failed = len(hosts) - len(clients)
+        if failed:
+            print(f"连接成功 {len(clients)} 台，失败 {failed} 台")
+        if not clients and module_name != "server_check":
+            print("无可用连接，程序退出。")
+            sys.exit(1)
         if module_name == 'server_check' and failed:
             result = module.run(clients, connection_failures=failed)
         else:

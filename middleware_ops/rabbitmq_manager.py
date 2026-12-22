@@ -12,10 +12,11 @@ from getpass import getpass
 from colorama import Fore
 
 from utils.choice import confirm_yes_no, menu_choice
-from utils.file_utils import remote_download_or_upload, upload_file
+from utils.file_utils import remote_download_or_upload
 from utils.linux_distro import get_linux_distribution
 from utils.output import print_error, print_info, print_success, print_warning
 from utils.ssh_utils import run_command, run_command_live
+from utils.software_check import verify_enabled, verify_unit
 
 RABBITMQ_VERSION = "4.2.0"
 RABBIT_ROOT = "/usr/local/rabbitmq_server4.2"
@@ -125,15 +126,8 @@ def install_rabbitmq(client, version=None):
         url = f"https://github.com/rabbitmq/{repository}/releases/download/v{release}/{filename}"
         remote_path = "/usr/local/src/" + filename
         local_path = os.path.join("packages", filename)
-        if os.path.isfile(local_path):
-            try:
-                upload_file(client, local_path, remote_path)
-            except RuntimeError as exc:
-                print_error(str(exc))
-                return
-        else:
-            if not remote_download_or_upload(client, url, local_path, remote_path):
-                return
+        if not remote_download_or_upload(client, url, local_path, remote_path, expected_sha256=checksum):
+            return
         digest, error, status = run_command(client, "sha256sum " + remote_path)
         if status != 0 or not digest.split() or digest.split()[0] != checksum:
             print_error("安装包 SHA256 校验失败，不会安装或解压：" + filename + " " + error)
@@ -169,7 +163,7 @@ def install_rabbitmq(client, version=None):
         print_error("环境变量配置失败：" + output)
         return
     print_success(f"RabbitMQ {installed} 安装完成：{install_path}；Erlang {current_erlang}")
-    _configure_rabbitmq(client, install_path, erl_path)
+    return _configure_rabbitmq(client, install_path, erl_path)
 
 
 def _configure_rabbitmq(client, install_path, erl_path):
@@ -205,6 +199,7 @@ def _configure_rabbitmq(client, install_path, erl_path):
         if status != 0:
             print_error("systemd 配置失败：" + output)
             return
+    verify_unit(client, 'rabbitmq-server')
     if not confirm_yes_no("是否执行 systemctl start rabbitmq-server 并设置开机自启？", default=False):
         return
     output, status = run_command_live(client, "systemctl start rabbitmq-server")
@@ -219,10 +214,15 @@ def _configure_rabbitmq(client, install_path, erl_path):
     if not _rabbit_active(client):
         print_error("RabbitMQ 服务状态异常")
         return
+    output, status = run_command_live(client, install_path + '/sbin/rabbitmq-diagnostics --timeout 30 check_port_connectivity')
+    if status:
+        print_error('RabbitMQ 监听端口连通性验证失败')
+        return False
     output, status = run_command_live(client, "systemctl enable rabbitmq-server")
     if status != 0:
         print_error("RabbitMQ 开机自启配置失败：" + output)
         return
+    verify_enabled(client, 'rabbitmq-server')
     print_success("RabbitMQ 服务已启动并设置开机自启")
     _create_rabbitmq_admin(client, ctl)
 

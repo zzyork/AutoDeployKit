@@ -27,7 +27,7 @@ def confirm_yes_no(prompt_message, default=None, input_func=input, print_func=pr
             user_input = input_func(f"{prompt_message}{suffix}").strip().lower()
         except (KeyboardInterrupt, EOFError):
             # 中断时按默认值走；没默认就当作取消更安全
-            return default if default is not None else False
+            return False
 
         if user_input == "" and default is not None:
             return default
@@ -55,9 +55,7 @@ def menu_choice(
         try:
             user_input = input_func(prompt_message)
         except (KeyboardInterrupt, EOFError):
-            if default_str is not None:
-                return default_str
-            return ""
+            return "0" if choice_set and "0" in choice_set else ""
 
         user_input = user_input.strip()
 

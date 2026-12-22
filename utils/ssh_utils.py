@@ -1,5 +1,9 @@
 from concurrent.futures import FIRST_EXCEPTION, Future, wait
 import math
+import shutil
+import os
+import sys
+from pathlib import Path
 import shlex
 import threading
 import time
@@ -7,17 +11,58 @@ import time
 import paramiko
 
 
-def _as_int(value, default=22):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
+from utils.choice import confirm_yes_no
+
+_trust_lock = threading.Lock()
 
 
-def _connect_with_auth(client, hostname, username, password=None, key_file=None, port=22, **kwargs):
+class _ConfirmHostKey(paramiko.MissingHostKeyPolicy):
+    def __init__(self, path):
+        self.path = path
+
+    def missing_host_key(self, client, hostname, key):
+        with _trust_lock:
+            known = paramiko.HostKeys()
+            try:
+                known.load(str(self.path))
+            except FileNotFoundError:
+                pass
+            if hostname in known:
+                if not known.check(hostname, key):
+                    raise paramiko.BadHostKeyException(hostname, key, next(iter(known[hostname].values())))
+                return
+            prompt = f"未知 SSH 主机 {hostname}，{key.get_name()} 指纹 {key.fingerprint}。已独立核对并信任？"
+            if not (sys.stdin.isatty() and sys.stdout.isatty() and confirm_yes_no(prompt, False, input)):
+                raise paramiko.SSHException("主机身份未确认")
+            self.path.parent.mkdir(mode=0o700, exist_ok=True)
+            fd = os.open(self.path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, 'a', encoding='utf-8', newline='\n') as stream:
+                stream.write(f"\n{hostname} {key.get_name()} {key.get_base64()}\n")
+
+
+def _port(value):
+    if not str(value).isascii() or not str(value).isdigit() or not 1 <= int(value) <= 65535:
+        raise ValueError("SSH 端口必须为 1–65535 的整数")
+    return int(value)
+
+
+def _validate_address(host):
+    if not isinstance(host, str) or not host or not all(c.isalnum() or c in '.-_:%' for c in host):
+        raise ValueError("SSH 地址无效")
+
+
+def _connect_with_auth(client, hostname, username, password=None, key_file=None, port=22, sock=None):
     """Helper to connect using either password or key file."""
-    connect_kwargs = {"hostname": hostname, "username": username, "port": _as_int(port)}
-    connect_kwargs.update(kwargs)
+    path = (Path.home() / '.ssh' / 'known_hosts').resolve()
+    if path.is_relative_to(Path(__file__).resolve().parents[1]):
+        raise ValueError("known_hosts 必须位于项目外")
+    try:
+        client.load_system_host_keys(str(path))
+    except FileNotFoundError:
+        pass
+    client.set_missing_host_key_policy(_ConfirmHostKey(path))
+    connect_kwargs = dict(hostname=hostname, username=username, port=port, sock=sock,
+                          timeout=15, banner_timeout=20, auth_timeout=30)
 
     if key_file:
         connect_kwargs["pkey"] = _load_private_key(key_file)
@@ -33,20 +78,13 @@ def _load_private_key(key_file):
         paramiko.Ed25519Key,
         paramiko.ECDSAKey,
         paramiko.RSAKey,
-        paramiko.DSSKey,
     )
-    last_exc = None
     for loader in loaders:
         try:
             return loader.from_private_key_file(key_file)
-        except (OSError, paramiko.SSHException) as exc:
-            last_exc = exc
+        except paramiko.SSHException:
             continue
-
-    # If nothing worked, bubble up the last error to aid debugging.
-    if last_exc:
-        raise last_exc
-    raise paramiko.SSHException("Unable to load private key: unknown error")
+    return paramiko.DSSKey.from_private_key_file(key_file)
 
 
 def ssh_connect(
@@ -61,18 +99,25 @@ def ssh_connect(
     proxy_keyfile=None,
     proxy_port=22,
 ):
+    _validate_address(host)
+    port = _port(port)
+    if proxy:
+        _validate_address(proxy)
+        proxy_port = _port(22 if proxy_port is None else proxy_port)
+        if (proxy_user is not None and not proxy_user.strip()) or not (
+            proxy_password or (proxy_keyfile and os.fspath(proxy_keyfile).strip()) or proxy_user
+        ):
+            raise ValueError("跳板机缺少有效用户或认证配置")
+    elif proxy_user or proxy_password or proxy_keyfile or proxy_port not in (None, 22, '22'):
+        raise ValueError("缺少跳板机地址")
+
     client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-
-    # 只有同时提供代理地址和至少一种认证方式时才走代理隧道
-    use_proxy = proxy and (proxy_password or proxy_keyfile or proxy_user)
-
     try:
-        if use_proxy:
+        tunnel = None
+        if proxy:
             # Store the proxy immediately so failures at any later stage close it.
             proxy_client = paramiko.SSHClient()
             client._proxy_client = proxy_client  # noqa: SLF001
-            proxy_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
 
             _connect_with_auth(
                 proxy_client,
@@ -89,32 +134,21 @@ def ssh_connect(
 
             tunnel = transport.open_channel(
                 kind="direct-tcpip",
-                dest_addr=(host, _as_int(port)),
+                dest_addr=(host, port),
                 src_addr=("127.0.0.1", 0),
+                timeout=15,
             )
+            if tunnel is None:
+                raise RuntimeError("跳板机通道未建立")
+            client._proxy_channel = tunnel
 
-            _connect_with_auth(
-                client,
-                hostname=host,
-                username=user,
-                password=password,
-                key_file=key_file,
-                port=port,
-                sock=tunnel,
-            )
-        else:
-            _connect_with_auth(
-                client,
-                hostname=host,
-                username=user,
-                password=password,
-                key_file=key_file,
-                port=port,
-            )
+        _connect_with_auth(client, hostname=host, username=user, password=password,
+                           key_file=key_file, port=port, sock=tunnel)
 
         client._login_user = user  # noqa: SLF001
+        client._target_label = f"{host}:{port}"
         return client
-    except Exception:
+    except BaseException:
         close_ssh_client(client)
         raise
 
@@ -145,6 +179,12 @@ def close_ssh_client(client):
     try:
         _close_one(client)
     finally:
+        channel = getattr(client, '_proxy_channel', None)
+        if channel is not None:
+            try:
+                channel.close()
+            except Exception:
+                pass
         if proxy_client:
             _close_one(proxy_client)
 
@@ -184,7 +224,13 @@ def run_command(client, command, strip_output=True, *, elevate=True, stdin_text=
     def execute(stdin, stdout, stderr):
         out = _background(stdout.read)
         err = _background(stderr.read)
-        if stdin_text is not None:
+        if hasattr(stdin_text, 'read'):
+            shutil.copyfileobj(stdin_text, stdin, length=256 * 1024)
+            stdin.flush()
+        elif isinstance(stdin_text, bytes):
+            stdin.write(stdin_text)
+            stdin.flush()
+        elif stdin_text is not None:
             stdin.write(stdin_text.encode('utf-8'))
             stdin.flush()
         stdin.channel.shutdown_write()
@@ -234,7 +280,7 @@ def run_command_live(client, command, timeout_seconds=None, *, use_pty=True, ele
     """执行远程命令；可不提权；等待超时不发送终止信号。"""
     deadline = _deadline(timeout_seconds)
     full_command = _build_remote_command(client, command, elevate=elevate)
-    print(f"\n>> 正在远程执行: {command}\n")
+    print("\n>> 正在远程执行命令\n")
 
     transport = client.get_transport()
     if transport is None:
@@ -265,9 +311,20 @@ def _build_remote_command(client, command, *, elevate=True):
     """默认根据登录用户提权；不提权时不依赖 profile、bash 或 su。"""
     if not elevate:
         return command
-    base_command = f"source /etc/profile; {command}"
     login_user = getattr(client, "_login_user", None)
     if isinstance(login_user, str) and login_user.strip().lower() != "root":
-        root_command = f"bash -lc {shlex.quote(base_command)}"
-        return f"sudo su - root -c {shlex.quote(root_command)}"
-    return base_command
+        return f"sudo -n -- bash -c {shlex.quote(command)}"
+    return command
+
+
+def change_preview(client, description, *commands):
+    """供交互确认使用，命令参数须已排除凭据。"""
+    target = getattr(client, '_target_label', None) or '当前连接'
+    return '\n'.join([f'{target}：{description}', *(_build_remote_command(client, cmd) for cmd in commands)])
+
+
+def check_result(result, expected=(0,)):
+    """按允许退出码检查普通或实时命令，保留原元组。"""
+    if result[-1] not in expected:
+        raise RuntimeError(f"远程命令执行失败（退出码 {result[-1]}）")
+    return result

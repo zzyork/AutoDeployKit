@@ -1,7 +1,13 @@
 import shlex
 
 from server_check.common import DEFAULT_CONFIG, FAILED, SKIPPED
+from utils.output import _sensitive
 from utils.ssh_utils import run_command
+
+
+def _safe_excerpt(text):
+    # 凭据可能跨行，整段隐藏以免留下续行。
+    return '[含敏感字段，已省略整段日志]' if _sensitive.search(text) else text
 
 
 def _collect_journal_errors(client, days, lines):
@@ -51,7 +57,7 @@ def log_error(client, filename, config=None, alerts=None):
 
     with open(filename, "a", encoding="utf-8") as f:
         f.write(f"### {journal_title}\n\n```text\n")
-        f.write(journal_content + "\n")
+        f.write(_safe_excerpt(journal_content) + "\n")
         f.write("```\n\n")
 
     for log_path in log_paths:
@@ -69,7 +75,7 @@ def log_error(client, filename, config=None, alerts=None):
         else:
             content = '文件存在，但未匹配到关键字日志。'
         with open(filename, "a", encoding="utf-8") as f:
-            f.write(f"### {title}\n\n```text\n{content}\n```\n\n")
+            f.write(f"### {title}\n\n```text\n{_safe_excerpt(content)}\n```\n\n")
 
     with open(filename, "a", encoding="utf-8") as f:
         f.write("---\n\n")

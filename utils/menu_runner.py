@@ -51,7 +51,11 @@ def run_menu(title: str, operations: dict, clients: Optional[list] = None) -> bo
                 result = func(*args)
             except Exception as exc:
                 prefix = f"[{host}] " if host else ""
-                print_error(f"{prefix}执行失败：{exc}")
+                if clients is not None and isinstance(exc, RuntimeError):
+                    print_error(f"{prefix}执行失败：{exc}", log_output=False)
+                else:
+                    detail = str(exc) if clients is None else type(exc).__name__
+                    print_error(f"{prefix}执行失败：{detail}")
                 result = False
             if result is False or error_count() != before:
                 failed += 1

@@ -1,9 +1,9 @@
 import os
-import time
+from pathlib import Path
 import re
 
-from utils.ssh_utils import run_command, run_command_live
-from utils.file_utils import CONFIG_DIR, upload_file, get_local_md5, get_remote_md5, compare_file_content
+from utils.ssh_utils import run_command, run_command_live, check_result, change_preview
+from utils.file_utils import CONFIG_DIR, prepare_config, upload_text, compare_file_content
 from utils.output import print_info, print_success, print_warning, print_error
 from utils.choice import confirm_yes_no, menu_choice
 from colorama import Fore
@@ -30,8 +30,8 @@ def _normalize_line(s: str) -> str:
 def check_and_optimize_limits(client):
     print_info(f"检查 {LIMITS_FILE} 配置 ...")
 
-    cmd = f"grep -E '^\\*' {LIMITS_FILE} || true"
-    output, _, _ = run_command(client, cmd)
+    cmd = f"grep -E '^\\*' {LIMITS_FILE}"
+    output, _, _ = check_result(run_command(client, cmd), (0, 1))
     print(output)
 
     # 把输出按行归一化，做成一个集合便于判断
@@ -45,9 +45,13 @@ def check_and_optimize_limits(client):
             continue
 
         print_warning(f"{limit_type} 未完全设置为 65535")
-        if confirm_yes_no(f"是否设置 {limit_type} 为 65535？", default=False):
-            for rule in missing:
-                run_command(client, f"echo '{rule}' >> {LIMITS_FILE}")
+        command = f'tee -a {LIMITS_FILE}'
+        addition = '\n' + '\n'.join(missing) + '\n'
+        if confirm_yes_no(change_preview(client, f'确认追加以下限制？{addition}', command), default=False):
+            check_result(run_command(client, command, stdin_text=addition))
+            actual = check_result(run_command(client, f'cat {LIMITS_FILE}'))[0]
+            if not set(missing).issubset(actual.splitlines()):
+                raise RuntimeError('limits 配置回读失败')
             print_success(f"{limit_type} 设置完成")
         else:
             print_warning(f"跳过设置 {limit_type}")
@@ -73,20 +77,11 @@ def check_and_optimize_sysctl(client):
     print_info("差异详情:")
     print(diff_result)
     
-    if not confirm_yes_no("是否上传默认模板并替换？", default=False):
-        print_warning("跳过替换 sysctl.conf")
+    content = Path(local_path).read_text(encoding='utf-8')
+    plan = prepare_config(client, SYSCTL_FILE, content)
+    if not confirm_yes_no("是否部署 /etc/sysctl.conf 并执行 sysctl -p？", default=False):
         return
-
-    # 备份原文件
-    timestamp = time.strftime("%Y%m%d_%H%M%S")
-    backup_cmd = f"cp /etc/sysctl.conf /etc/sysctl.conf.bak_{timestamp}"
-    print_info(f"备份原始 sysctl.conf 为 sysctl.conf.bak_{timestamp} ...")
-    _, _, status = run_command(client, backup_cmd)
-    if status != 0:
-        print_error("备份失败，可能文件不存在或权限不足")
-
-    # 上传并生效
-    upload_file(client, local_path, "/etc/sysctl.conf")
+    upload_text(client, content, SYSCTL_FILE, sensitive=False, plan=plan)
     print_info("已上传配置文件，执行 sysctl -p ...")
     _, status = run_command_live(client, "sysctl -p")
     if status == 0:

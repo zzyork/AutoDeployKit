@@ -39,21 +39,16 @@ def system_resources(client, filename, config=None, alerts=None):
         errors.append("磁盘使用率：" + (err.strip() or f"退出码 {status}"))
         disks_usage = '采集失败'
 
-    top_cpu_procs, err, status = run_command(
-        client,
-        "ps aux --sort=-%cpu | head -11 | awk '{cmd=\"\"; for(i=11;i<=NF;i++) cmd=cmd\" \"$i; printf \"%-10s %-6s %-6s %s\\n\", $1, $3, $4, cmd}'",
-    )
-    if status != 0 or err or not top_cpu_procs.strip():
-        errors.append("CPU 使用率TOP10：" + (err.strip() or f"退出码 {status}"))
-        top_cpu_procs = '采集失败'
+    def top_processes(metric, label):
+        output, err, status = run_command(client, f'ps -eo user,pcpu,pmem,comm --sort=-{metric}')
+        rows = output.splitlines()
+        if status or err or len(rows) < 2:
+            errors.append(f'{label} 使用率TOP10：退出码 {status}')
+            return '采集失败'
+        return '\n'.join(rows[:11])
 
-    top_mem_procs, err, status = run_command(
-        client,
-        "ps aux --sort=-%mem | head -11 | awk '{cmd=\"\"; for(i=11;i<=NF;i++) cmd=cmd\" \"$i; printf \"%-10s %-6s %-6s %s\\n\", $1, $3, $4, cmd}'",
-    )
-    if status != 0 or err or not top_mem_procs.strip():
-        errors.append("内存使用率TOP10：" + (err.strip() or f"退出码 {status}"))
-        top_mem_procs = '采集失败'
+    top_cpu_procs = top_processes('pcpu', 'CPU')
+    top_mem_procs = top_processes('pmem', '内存')
 
     def percent(value, label):
         match = re.fullmatch(r'(\d+(?:\.\d+)?)%', value.strip())

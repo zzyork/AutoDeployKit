@@ -32,7 +32,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `AGENTS.md` | 源码仓库维护、Agent 操作、本地与远程操作判定、SSH 隧道例外及远程权限约束 |
+| `AGENTS.md` | 源码仓库维护、Agent 操作、本地与远程操作判定、SSH 隧道与配置原子替换例外、远程权限约束 |
 | `docs/FILE_INDEX.md` | 本清单；目录、文件、功能、模块和入口的权威导航 |
 | `.gitignore` | 忽略缓存、环境、凭据、运行时报告和构建产物 |
 | `cli.py` | CLI 主入口；根帮助列出模块，主机选择保序去重并检测连接冲突，批量失败返回非零退出码，各模块支持 `-h`/`--help`，云服务配置说明仅在云服务帮助显示，详见“入口索引” |
@@ -52,7 +52,8 @@
 | `software_ops/main.py:run` | `software_ops` | 软件管理菜单 |
 | `monitor_ops/main.py:run` | `monitor_ops` | 监控管理菜单 |
 | `server_check/main.py:run` | `server_check` | 并发巡检、写入报告并汇总成功、失败和部分完成主机 |
-| `scripts/server_check_offline.sh` | Shell 直接调用 | 离线巡检辅助脚本 |
+| `scripts/get-pip.py` | Python 直接调用 | pip 安装引导脚本 |
+| `scripts/server_check_offline.sh` | Shell 直接调用 | 离线巡检、敏感日志过滤和独立报告发布 |
 | `scripts/check_nginx_cve_2026_42945.py:main` | Python 直接调用 | Nginx CVE 检查 |
 | `scripts/generate_nginx_vulnerability_report.py:main` | Python 直接调用 | 生成 Nginx 漏洞报告 |
 
@@ -61,11 +62,11 @@
 | 功能 | 首选模块/文件 | 当前状态 |
 | --- | --- | --- |
 | 公网 DNS 解析记录管理 | `cloud_ops/main.py`、`cloud_ops/dns_manager.py`、`cloud_ops/dns_providers.py` | CLI 已接入；通过三家官方 SDK 查询公网域名和记录，新增、修改值与 TTL/MX 优先级、删除；写入预览确认、写前复查、系统记录保护、错误脱敏；华为云按完整记录集操作，真实账号尚未联调 |
-| 主机清单解析和 SSH 连接 | `cli.py`、`utils/ssh_utils.py` | CLI 已接入；按组或地址匹配并去重，冲突中止；校验地址、用户、端口和至少一种认证；保留 `hostname`、`lan_ip`、`remark` 登记信息；VIP 优先连接行为不变 |
+| 主机清单解析和 SSH 连接 | `cli.py`、`utils/ssh_utils.py` | 按组或地址匹配去重，目标缺失或连接配置冲突时整批中止。校验代理、地址、用户、端口和认证方式，保留登记信息，优先连接 VIP。 |
 | 服务器初始化专项流程 | `docs/workflows/server-init.md`、`AGENTS.md` | Agent 按任务触发读取；各项修改强制调用内部业务功能，明确菜单/函数映射与当前能力缺口，禁止手工命令兜底；覆盖版本检查、保留现有软件源直接升级、工具、安全与调优、可选磁盘/时间/Vim；不等于一键执行入口，不改变现有模块行为 |
 | 主机名设置 | `server_ops/hostname_ops.py` | CLI 菜单已接入 |
 | 软件包和 DNF 仓库管理 | `server_ops/pkg_ops.py` | CLI 菜单已接入 |
-| firewalld/SELinux 管理 | `server_ops/firewall_ops.py` | CLI 菜单已接入；添加规则支持逗号/空格分隔的多个端口、范围和服务，整批校验去重、命令预览确认、逐条添加及单次重载确认 |
+| firewalld 启用与规则管理 | `server_ops/firewall_ops.py` | CLI 菜单已接入；添加规则支持逗号/空格分隔的多个端口、范围和服务，整批校验去重、命令预览确认、逐条添加及单次重载确认 |
 | 内核 limits/sysctl 调优 | `server_ops/kernel_optimize_ops.py` | CLI 菜单已接入 |
 | 磁盘分区、LVM 和挂载 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入，初始化会清空磁盘，需人工确认 |
 | 物理/虚拟磁盘状态 | `server_ops/disk_partition_ops.py` | CLI 菜单已接入；查看块设备、空间和 SMART 状态；提前提示并跳过 VirtIO 块设备，其他设备先查询 SMART 能力；缺少 smartctl 时展示 DNF/YUM 安装命令并经确认安装 smartmontools，失败则跳过 SMART |
@@ -103,13 +104,13 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `server_ops/main.py` | 注册服务器初始化菜单 | `operations`、`run` |
-| `server_ops/hostname_ops.py` | 校验并设置主机名 | `is_valid_hostname`、`manage_hostname` |
-| `server_ops/pkg_ops.py` | 基础依赖、软件包和 DNF 仓库操作 | `manage_packages`、`manage_dnf_repos`、`list_dnf_repos`、`add_dnf_repo`、`modify_dnf_repo_url`、`delete_dnf_repo` |
-| `server_ops/firewall_ops.py` | firewalld 规则和 SELinux 操作 | `manage_firewall_selinux`、`manage_firewalld`、`list_rules`、`add_rules`、`delete_rules` |
-| `server_ops/kernel_optimize_ops.py` | limits、sysctl 检查和调优 | `check_and_optimize_limits`、`check_and_optimize_sysctl`、`kernel_optimize` |
+| `server_ops/hostname_ops.py` | 确认主机名变更并校验 hosts 写入 | `is_valid_hostname`、`manage_hostname` |
+| `server_ops/pkg_ops.py` | 基础包逐项验证、DNF 事务预览复核、软件源冲突检测与写后回读，拒绝删除 | `confirmed_transaction`、`manage_packages`、`manage_dnf_repos`、`list_dnf_repos`、`add_dnf_repo`、`modify_dnf_repo_url`、`delete_dnf_repo` |
+| `server_ops/firewall_ops.py` | firewalld 状态、启动、规则添加和重载校验，拒绝删除 | `manage_firewall_selinux`、`manage_firewalld`、`list_rules`、`add_rules`、`delete_rules` |
+| `server_ops/kernel_optimize_ops.py` | limits 追加和回读、sysctl 差异检查、创建与受控替换 | `check_and_optimize_limits`、`check_and_optimize_sysctl`、`kernel_optimize` |
 | `server_ops/disk_partition_ops.py` | 分区、LVM、挂载点安全预检、磁盘占用和状态检查 | `check_disk_status`、`list_unmounted_disks`、`create_lvm_and_mount`、`manage_disk_partition` |
-| `server_ops/system_optimize_ops.py` | NTP、vimrc、SELinux 优化 | `configure_ntpdate`、`optimize_vimrc`、`disable_selinux`、`manage_system_optimize` |
-| `server_ops/openssl_upgrade.py` | OpenSSL 1.1/3 升级和运行库修复 | `upgrade_openssl_1_1_1`、`upgrade_openssl_v3`、`fix_libssl_so3`、`manage_ssl` |
+| `server_ops/system_optimize_ops.py` | chrony 配置变更核对与同步验证、定时任务复查与独占新建、vimrc 配置和 SELinux 只读检查 | `configure_ntpdate`、`optimize_vimrc`、`disable_selinux`、`manage_system_optimize` |
+| `server_ops/openssl_upgrade.py` | 通过 RPM/DNF 核对多架构运行库并升级 OpenSSL 1.1.1/3，重装发行版运行库 | `upgrade_openssl_1_1_1`、`upgrade_openssl_v3`、`fix_libssl_so3`、`manage_ssl` |
 | `server_ops/__init__.py` | 包标识 | 无公开入口 |
 
 ### `middleware_ops/`：中间件管理
@@ -117,11 +118,11 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `middleware_ops/main.py` | 注册中间件菜单 | `operations`、`run` |
-| `middleware_ops/nginx_manager.py` | Nginx 安装、升级、多版本配置备份与回滚 | `install_nginx`、`upgrade_nginx`、`backup_nginx`、`rollback_nginx`、`list_nginx_backups`、`manage_nginx` |
-| `middleware_ops/mysql_manager.py` | MySQL 服务端版本检测、安装、项目布局下的程序和配置文件备份与分项离线恢复 | `get_mysql_server_version`、`install_mysql`、`backup_mysql`、`rollback_mysql`、`list_mysql_backups`、`manage_mysql` |
-| `middleware_ops/redis_manager.py` | Redis 安装、版本检测、备份、回滚；安装密码输入以星号掩码回显 | `_read_redis_password`、`install_redis`、`backup_redis`、`rollback_redis`、`list_redis_backups`、`manage_redis` |
-| `middleware_ops/rabbitmq_manager.py` | RabbitMQ 安装、版本与服务检测、程序和服务配置备份回滚 | `install_rabbitmq`、`upgrade_rabbitmq`、`backup_rabbitmq`、`rollback_rabbitmq`、`list_rabbitmq_backups`、`manage_rabbitmq` |
-| `middleware_ops/elasticsearch_manager.py` | Elasticsearch 7 指定版本/最新版单节点安装，参数交互预览、环境与路径检查、官方摘要校验、JVM 诊断目录配置、旧版 JVM 兼容、systemd 和实例状态管理；远程命令逐条经过 SSH 组件 | `manage_elasticsearch`、`install_elasticsearch`、`_environment`、`_preflight`、`_render`、`_jvm_options`、`_health` |
+| `middleware_ops/nginx_manager.py` | Nginx 版本检测、配置冲突预检、语法与服务验证、安装、升级、多版本配置备份与回滚 | `install_nginx`、`upgrade_nginx`、`backup_nginx`、`rollback_nginx`、`list_nginx_backups`、`manage_nginx` |
+| `middleware_ops/mysql_manager.py` | MySQL 服务端版本检测、专用目录安装、初始化与配置复核、服务与端口验证、程序和配置备份与分项离线恢复 | `get_mysql_server_version`、`install_mysql`、`backup_mysql`、`rollback_mysql`、`list_mysql_backups`、`manage_mysql` |
+| `middleware_ops/redis_manager.py` | Redis 发行摘要校验、安装、双端版本和监听进程检测、备份、回滚；密码掩码输入与受限配置传输 | `_read_redis_password`、`install_redis`、`backup_redis`、`rollback_redis`、`list_redis_backups`、`manage_redis` |
+| `middleware_ops/rabbitmq_manager.py` | RabbitMQ 与 Erlang 固定摘要校验、安装、版本、服务与端口连通性检测、程序和服务配置备份回滚 | `install_rabbitmq`、`upgrade_rabbitmq`、`backup_rabbitmq`、`rollback_rabbitmq`、`list_rabbitmq_backups`、`manage_rabbitmq` |
+| `middleware_ops/elasticsearch_manager.py` | Elasticsearch 7 指定版本/最新版单节点安装，参数交互预览、环境与路径检查、官方摘要校验、JVM 诊断目录配置、旧版 JVM 兼容、服务文件回读、自启和实例状态管理；远程命令逐条经过 SSH 组件 | `manage_elasticsearch`、`install_elasticsearch`、`_environment`、`_preflight`、`_render`、`_jvm_options`、`_health` |
 | `middleware_ops/__init__.py` | 包标识 | 无公开入口 |
 
 ### `monitor_ops/`：监控管理
@@ -129,10 +130,10 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `monitor_ops/main.py` | 注册监控菜单 | `operations`、`run` |
-| `monitor_ops/prometheus_monitor.py` | Prometheus 安装、服务配置和启动验证 | `install_prometheus`、`manage_prometheus` |
-| `monitor_ops/node_exporter.py` | node-exporter 安装、端口和指标检查 | `install_node_exporter`、`manage_node_exporter` |
-| `monitor_ops/mysql_exporter.py` | mysqld-exporter 安装 | `install_mysqld_exporter`、`manage_mysql_exporter` |
-| `monitor_ops/redis_exporter.py` | redis-exporter 安装 | `install_redis_exporter`、`manage_redis_exporter` |
+| `monitor_ops/prometheus_monitor.py` | Prometheus 发行清单校验、安装、配置语法、自启与端口验证 | `install_prometheus`、`manage_prometheus` |
+| `monitor_ops/node_exporter.py` | node-exporter 安装与发行校验、已有安装的独立服务配置、自启、端口归属和指标检查 | `install_node_exporter`、`manage_node_exporter` |
+| `monitor_ops/mysql_exporter.py` | mysqld-exporter 发行清单校验、安装、版本、自启及端口归属验证及凭据配置 | `install_mysqld_exporter`、`manage_mysql_exporter` |
+| `monitor_ops/redis_exporter.py` | redis-exporter 发行清单校验、安装、密码文件属主与权限核验、版本、自启与端口归属复查 | `install_redis_exporter`、`manage_redis_exporter` |
 | `monitor_ops/__init__.py` | 包标识 | 无公开入口 |
 
 ### `software_ops/`：软件管理
@@ -140,26 +141,26 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `software_ops/main.py` | 注册软件菜单 | `operations`、`run` |
-| `software_ops/docker_manager.py` | Docker、Compose 安装、Docker 配置校验和失败检查 | `install_docker`、`install_docker_compose`、`manage_docker` |
-| `software_ops/minio_manager.py` | MinIO 安装、服务启动和防火墙验证 | `install_minio`、`manage_minio` |
-| `software_ops/supervisor_manager.py` | Supervisor 安装和 ini 增删改 | `install_supervisor`、`configure_ini`、`add_ini`、`modify_ini`、`delete_ini`、`manage_supervisor` |
-| `software_ops/jdk_manager.py` | JDK 版本查询、下载和安装 | `get_current_jdk_version`、`get_foojay_jdk_package`、`install_jdk`、`manage_jdk` |
+| `software_ops/docker_manager.py` | Docker 和 Compose 共用安装菜单、版本检测、Compose 摘要校验、Docker 配置和客户端及服务端版本验证 | `install_docker`、`install_docker_compose`、`manage_docker` |
+| `software_ops/minio_manager.py` | MinIO 镜像摘要校验、安装、服务双端口和防火墙验证 | `install_minio`、`manage_minio` |
+| `software_ops/supervisor_manager.py` | Supervisor 安装、自启与监听验证、本地 Web UI 认证、子应用配置新建、替换与回读，目录与端口复查、指定应用更新和运行验证，拒绝删除 | `install_supervisor`、`configure_ini`、`add_ini`、`modify_ini`、`delete_ini`、`manage_supervisor` |
+| `software_ops/jdk_manager.py` | JDK 路径和版本检测、Foojay 包详情校验、下载与安装版本复核 | `get_current_jdk_version`、`get_foojay_jdk_package`、`install_jdk`、`manage_jdk` |
 | `software_ops/__init__.py` | 包标识 | 无公开入口 |
 
 ## 巡检模块和文件
 
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
-| `server_check/main.py` | 执行 CLI 巡检、汇总主机结果、采集失败与风险、并发生成独立 Markdown 报告 | `CHECK_HANDLERS`、`inspect_server`、`choose_report_path`、`run` |
+| `server_check/main.py` | 执行 CLI 巡检、汇总主机结果与风险、并发发布独立报告并限制 POSIX 文件权限 | `CHECK_HANDLERS`、`inspect_server`、`choose_report_path`、`run` |
 | `server_check/common.py` | 内置及外部巡检配置加载、缺失回退、值校验和检查状态判定 | `DEFAULT_CONFIG`、`load_config`、`valid_service_state` |
 | `server_check/server_info.py` | 主机基础信息 | `server_info` |
-| `server_check/server_resources.py` | CPU、内存、磁盘、Swap 资源 | `system_resources` |
+| `server_check/server_resources.py` | CPU、内存、磁盘、Swap 与进程名及资源占用排行 | `system_resources` |
 | `server_check/security.py` | 安全配置检查 | `security_info` |
 | `server_check/services.py` | systemd 服务状态及候选名称校验 | `service_status` |
 | `server_check/network.py` | 网络和监听端口 | `network_info` |
 | `server_check/docker.py` | Docker 状态和容器信息 | `docker_status` |
 | `server_check/supervisor.py` | Supervisor 状态 | `supervisor_status` |
-| `server_check/error_logs.py` | journal 和日志文件错误汇总 | `log_error` |
+| `server_check/error_logs.py` | journal 和日志文件错误汇总、敏感片段过滤 | `log_error` |
 | `server_check/monitors.py` | 监控服务状态 | `monitors` |
 | `server_check/config.json` | 巡检配置覆盖项及服务候选顺序 | JSON 配置，不含凭据 |
 | `server_check/__init__.py` | 包标识 | 无公开入口 |
@@ -168,14 +169,14 @@
 
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
-| `utils/ssh_utils.py` | SSH 连接管理、跳板机和限时命令执行，支持标准输入及分流读取 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live` |
-| `utils/file_utils.py` | 内置模板定位、下载、上传、模板按需强制部署、校验、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `CONFIG_DIR`、`download_file`、`upload_file`、`upload_file_with_vars`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
+| `utils/ssh_utils.py` | SSH 主机信任、连接目标标识、直连与跳板机认证、连接超时、命令预览和执行结果检查，支持标准输入及分流读取 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live`、`change_preview`、`check_result` |
+| `utils/file_utils.py` | 内置模板定位、发行摘要、缓存与压缩包校验、下载、流式上传、目标预检、摘要校验、分步确认独占新建与同目录配置原子替换、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `CONFIG_DIR`、`download_file`、`download_and_upload`、`check_upload_target`、`prepare_config`、`upload_file`、`upload_text`、`format_systemd_env_value`、`upload_file_with_vars`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
 | `utils/linux_distro.py` | 解析 `/etc/os-release`，按发行版和版本映射 RPM 系列；Anolis OS/OpenCloudOS 7/8 对应 EL7/8，Alibaba Cloud Linux 2/3 对应 EL7/8，不依赖 ID_LIKE 放行 | `_parse_os_release`、`get_linux_distribution` |
-| `utils/software_check.py` | 检查软件是否安装、进程是否运行 | `check_software_started` |
-| `utils/server_utils.py` | IP 地址校验 | `is_valid_ip` |
-| `utils/menu_runner.py` | 共享菜单循环、操作分发及批量失败汇总；支持无主机无参调用、逐主机调用和整组调用，`clients=None` 表示无主机操作 | `run_menu` |
-| `utils/choice.py` | 是/否确认和菜单选择 | `confirm_yes_no`、`menu_choice` |
-| `utils/output.py` | CLI 输出缓冲、日志、线程内错误计数和状态输出；信息、成功、警告、错误函数支持通过 `log_output=False` 仅输出终端，默认仍写日志 | `error_count`、`buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
+| `utils/software_check.py` | 安装版本、systemd 加载与自启状态、进程及端口归属检查 | `check_software_started`、`verify_unit`、`verify_enabled`、`verify_started`、`verify_version` |
+| `utils/server_utils.py` | IP 地址与 TCP 端口校验、监听与进程查询命令 | `is_valid_ip`、`tcp_port`、`listen_query` |
+| `utils/menu_runner.py` | 共享菜单循环、操作分发、终端异常提示和批量失败汇总；支持无主机无参调用、逐主机调用和整组调用，`clients=None` 表示无主机操作 | `run_menu` |
+| `utils/choice.py` | 支持中断取消的确认和菜单选择 | `confirm_yes_no`、`menu_choice` |
+| `utils/output.py` | CLI 输出缓冲、复合敏感字段和多行日志过滤、线程内错误计数和状态输出；信息、成功、警告、错误函数支持通过 `log_output=False` 仅输出终端，默认仍写日志 | `error_count`、`buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
 | `utils/__init__.py` | 包标识 | 无公开入口 |
 
 ## 配置、部署和文档文件
@@ -186,12 +187,12 @@
 | `config/docker/` | Docker daemon、service、socket 模板 |
 | `config/linux/` | vimrc、sysctl 和软件源模板 |
 | `config/minio/` | Minio 配置和 systemd service 模板 |
-| `config/mysql/` | MySQL 配置和 systemd service 模板 |
+| `config/mysql/` | MySQL 配置和限制数据、日志目录权限的 systemd 模板 |
 | `config/nginx/` | Nginx 配置和 systemd service 模板 |
 | `config/prometheus/` | Prometheus、node、MySQL、Redis exporter 配置和 service 模板 |
 | `config/redis/` | Redis systemd service 模板 |
-| `config/supervisor/` | Supervisor 配置、service 和程序 ini 模板 |
-| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 主机选择与批量结果、防火墙、云 DNS、共享输出、资源打包、巡检汇总、挂载预检及验证边界 |
+| `config/supervisor/` | Supervisor 本机监听配置、service 和程序 ini 模板 |
+| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 主机选择与批量结果、防火墙、云 DNS、共享输出、资源打包、巡检汇总、挂载预检、SSH 与配置写入、三阶段整改实施与验收边界 |
 | `docs/workflows/server-init.md` | 独立服务器初始化流程；必要项、可选项、重复执行与验收要求，说明现有模块复用边界 |
 | `README.md` | 中文项目介绍、功能、环境、安装和使用说明 |
 | `README.en.md` | 英文项目说明 |

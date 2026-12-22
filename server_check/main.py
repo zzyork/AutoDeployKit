@@ -86,7 +86,9 @@ def inspect_server(ip, client, path, config):
                         print_error(f'[{ip}] {check} 采集失败：{exc}')
 
                 report = os.path.join(work, 'report')
-                with open(report, 'w', encoding='utf-8') as f:
+                with open(report, 'x', encoding='utf-8') as f:
+                    if os.name != 'nt':
+                        os.fchmod(f.fileno(), 0o600)
                     f.write(f"# 服务器巡检报告 - {hostname.strip()} ({ip})\n\n")
                     f.write(f"- 生成时间：`{now:%Y-%m-%d %H:%M:%S}`\n\n---\n\n## 风险摘要\n\n")
                     if any(item.startswith(FAILED) for item in alerts):

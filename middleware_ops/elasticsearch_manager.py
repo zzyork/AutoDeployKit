@@ -14,6 +14,7 @@ from utils.choice import confirm_yes_no, menu_choice
 from utils.file_utils import get_stable_version
 from utils.output import print_error, print_info, print_success, print_warning
 from utils.ssh_utils import run_command, run_command_live
+from utils.software_check import verify_enabled, verify_unit
 
 RELEASE_NOTES = "https://www.elastic.co/guide/en/elasticsearch/reference/7.17/es-release-notes.html"
 ARTIFACTS = "https://artifacts.elastic.co/downloads/elasticsearch"
@@ -223,6 +224,8 @@ def _collect(client, version, env, previous=None):
         "1" if previous_host == "127.0.0.1" else "3" if previous_host == "0.0.0.0" else "2"
     )
     choice = menu_choice("请选择：", ["1", "2", "3"], default=default_scope)
+    if not choice:
+        raise ValueError("已取消安装")
     values["host"] = "127.0.0.1"
     if choice == "2":
         if not env["addresses"]:
@@ -247,8 +250,8 @@ def _collect(client, version, env, previous=None):
         )
         if not confirm_yes_no("确认已限制访问来源并接受无认证的 HTTP 内网访问？", default=False):
             raise ValueError("取消外部 HTTP 访问安装")
-    values["start"] = confirm_yes_no("安装后是否立即启动？", default=values.get("start", True))
-    values["enable"] = confirm_yes_no("是否配置开机自启？", default=values.get("enable", True))
+    values["start"] = confirm_yes_no("安装后是否立即启动？", default=False)
+    values["enable"] = confirm_yes_no("是否配置开机自启？", default=False)
     _validate_paths(values)
     return values
 
@@ -502,7 +505,10 @@ def _install(client, version, values, url, digest):
     _write(client, SERVICE, unit)
     _read(client, "systemd-analyze verify " + SERVICE)
     _change(client, "systemctl daemon-reload")
-    _read(client, "cat " + SERVICE)
+    actual_unit, _ = _read(client, "cat " + SERVICE)
+    if actual_unit.strip() != unit.strip():
+        raise RuntimeError('Elasticsearch 服务配置回读不一致')
+    verify_unit(client, 'elasticsearch')
     print_success("安装文件与服务配置已写入")
     if values["start"] or values["enable"]:
         print_info(f"即将执行：启动={values['start']}，开机自启={values['enable']}")
@@ -511,6 +517,7 @@ def _install(client, version, values, url, digest):
             return
         if values["enable"]:
             _change(client, "systemctl enable elasticsearch.service")
+            verify_enabled(client, 'elasticsearch.service')
         if values["start"]:
             _change(client, "systemctl start elasticsearch.service")
             _wait_ready(client, version, values)

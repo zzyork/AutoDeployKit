@@ -1,13 +1,18 @@
-import os
-import json
 import datetime
+import json
+import os
+import posixpath
 import re
 import shlex
+from pathlib import Path
+from string import Template
+
 from colorama import Fore
-from utils.file_utils import CONFIG_DIR, download_file, upload_file, upload_file_with_vars, get_stable_version, get_eol_date, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, upload_text, get_stable_version, get_eol_date, remote_download_or_upload
 from utils.output import print_info, print_error, print_success, print_warning
-from utils.ssh_utils import run_command, run_command_live
+from utils.ssh_utils import run_command, run_command_live, check_result, change_preview
 from utils.choice import confirm_yes_no, menu_choice
+from utils.software_check import verify_enabled, verify_started, verify_unit
 
 def get_mysql_server_version(client, binary=None):
     """读取本机服务端二进制版本，不依赖客户端、登录凭据或服务运行状态。"""
@@ -32,124 +37,141 @@ def get_mysql_server_version(client, binary=None):
                 return version
     return ""
 
+def _check_install_dirs(client, paths):
+    for path in paths:
+        if (not re.fullmatch(r'(?:/[A-Za-z0-9_.+-]+){2,}', path)
+                or posixpath.normpath(path) != path
+                or path in ('/usr/local', '/usr/local/bin', '/usr/local/src', '/var/lib', '/var/log')
+                or (path.split('/')[1] in {'bin', 'boot', 'dev', 'etc', 'home', 'lib', 'lib64', 'proc',
+                                          'root', 'run', 'sbin', 'sys', 'tmp', 'usr', 'var'}
+                    and not path.startswith(('/usr/local/', '/var/lib/', '/var/log/')))):
+            raise ValueError('MySQL 目录须为规范的专用绝对路径')
+        if sum(posixpath.commonpath([path, other]) == path for other in paths) != 1:
+            raise ValueError('安装、数据和日志目录不能相同或相互嵌套')
+    for path in paths:
+        if _checked(client, f'realpath -m -- {path}') != path:
+            raise ValueError(f'目录包含链接：{path}')
+        for flag in ('-e', '-L'):
+            if check_result(run_command(client, f'test {flag} {path}'), (0, 1))[2] == 0:
+                raise ValueError(f'仅支持新建目录，请核对已有路径：{path}')
+        parent = posixpath.dirname(path)
+        while parent != '/':
+            if not check_result(run_command(client, f'test -d {parent}'), (0, 1))[2]:
+                owner, mode = _checked(client, f"stat -c '%u %a' -- {parent}").split()
+                if owner != '0' or int(mode, 8) & 0o022:
+                    raise ValueError(f'父目录不受信任：{parent}')
+            parent = posixpath.dirname(parent)
+
+
 def install_mysql(client, version=None):
+    if not re.fullmatch(r'8\.0\.[0-9]+', version or ''):
+        raise ValueError('仅支持 MySQL 8.0 正式版本')
+    paths = tuple(
+        input(Fore.MAGENTA + f'请输入 MySQL {label}目录（默认 {default}）：').strip() or default
+        for label, default in [('安装', '/usr/local/mysql8.0'), ('数据', '/data/mysql'), ('日志', '/var/log/mysql')]
+    )
+    base, data, logs = paths
+    _check_install_dirs(client, paths)
+    _require_offline(client)
+    if get_mysql_server_version(client):
+        print_error('已有 MySQL 服务端，取消安装')
+        return False
+    commands = []
+    if check_result(run_command(client, 'getent group mysql'), (0, 2))[2]:
+        commands.append('groupadd mysql')
+    account, _, missing = check_result(run_command(client, 'getent passwd mysql'), (0, 2))
+    if missing:
+        commands.append('useradd -r -g mysql -s /sbin/nologin mysql')
+    elif not re.fullmatch(r'mysql:[^:]*:[1-9][0-9]*:[0-9]+:[^:]*:[^:]*:/[^:]+', account):
+        raise RuntimeError('已有 mysql 账号异常，请核查 UID 和账号信息')
+    archive = f'mysql-{version}-linux-glibc2.28-x86_64.tar.xz'
+    url = 'https://cdn.mysql.com/Downloads/MySQL-8.0/' + archive
+    package = '/usr/local/src/' + archive
+    for parent in dict.fromkeys(map(posixpath.dirname, paths)):
+        commands.append(f'mkdir -p -- {parent}')
+    commands.extend([f'mkdir -m 755 -- {base}',
+                     f'tar --no-same-owner --strip-components=1 -xf {package} -C {base}'])
+    for directory in (data, logs):
+        commands.extend([f'mkdir -m 750 -- {directory}', f'chown mysql:mysql -- {directory}'])
+    print_info(change_preview(client, f'下载 {url} 到 {package}，创建专用目录并安装', *commands))
+    if not confirm_yes_no('确认安装？', default=False):
+        return
+    if not remote_download_or_upload(client, url, os.path.join('packages', archive), package):
+        return False
+    _check_install_dirs(client, paths)
+    _require_offline(client)
+    for command in commands:
+        check_result(run_command_live(client, command))
+    for directory in (data, logs):
+        if _checked(client, f"stat -c '%U:%G %a' -- {directory}") != 'mysql:mysql 750':
+            raise RuntimeError(f'{directory} 属主或权限校验失败')
+    binary = base + '/bin/mysqld'
+    if get_mysql_server_version(client, binary=binary) != version:
+        print_error('MySQL 服务端版本与安装计划不符')
+        return False
+    print_success(f'MySQL {version} 已安装至 {base}/bin')
 
-    if confirm_yes_no("是否确定安装？", default=False):
-        default_install_path = "/usr/local/mysql" + '.'.join(version.split('.')[:2])
-        install_path = input(Fore.MAGENTA + f"请输入MySQL安装目录 (默认: {default_install_path}): ").strip()
-        if not install_path:
-            install_path = default_install_path
-        print_info("MySQL将安装到: " + install_path + "\n")
-        
-        default_data_dir = "/data/mysql"
-        data_dir = input(Fore.MAGENTA + f"请输入MySQL数据目录 (默认: {default_data_dir}): ").strip()
-        if not data_dir:
-            data_dir = default_data_dir
-        print_info("MySQL数据目录: " + data_dir)
-        
-        default_log_dir = "/var/log/mysql"
-        log_dir = input(Fore.MAGENTA + f"请输入MySQL日志目录 (默认: {default_log_dir}): ").strip()
-        if not log_dir:
-            log_dir = default_log_dir
-        print_info("MySQL日志目录: " + log_dir + "\n")
-        
-        print_info("开始安装Mysql " + version + "......\n")
+    def verify_config(target, content):
+        actual, error, _ = check_result(run_command(client, f'cat -- {target}', strip_output=False))
+        if error or actual != content:
+            raise RuntimeError(f'{target} 内容与已确认配置不一致，中止后续操作')
 
-        print_info("创建mysql用户")
-        output, status = run_command_live(client, "getent group mysql || groupadd mysql")
-        output, status = run_command_live(client, "id mysql &>/dev/null || useradd -r -g mysql mysql -s /sbin/nologin")
-        print_success("创建mysql用户完成。\n")
+    def configure(name, target, *actions):
+        template = Template(Path(CONFIG_DIR, 'mysql', name).read_text(encoding='utf-8'))
+        content = template.substitute(MYSQL_INSTALL_PATH=base, MYSQL_DATA_DIR=data, MYSQL_LOG_DIR=logs)
+        print_info(change_preview(client, f'拟配置 {target}\n{content}', *actions), log_output=False)
+        if not confirm_yes_no(f'确认配置 {name}？', default=False):
+            return False
+        if not check_result(run_command(client, f'test -e {target}'), (0, 1))[2]:
+            owner, mode = _checked(client, f"stat -c '%u %a' -- {target}").split()
+            if owner != '0' or int(mode, 8) & 0o022:
+                raise RuntimeError(f'{target} 属主或权限异常，拒绝复用')
+        upload_text(client, content, target, sensitive=False)
+        verify_config(target, content)
+        if name == 'my.cnf':
+            check_result(run_command(client, 'runuser -u mysql -- test -r /etc/my.cnf'))
+        for command in actions:
+            check_result(run_command(client, command))
+        return content
 
-        print_info("创建数据和日志目录")
-        output, status = run_command_live(client, f"mkdir -p {data_dir} && chown -R mysql:mysql {data_dir}")
-        output, status = run_command_live(client, f"mkdir -p {log_dir} && chown -R mysql:mysql {log_dir}")
-        print_success("创建数据和日志目录完成。\n")
-
-        print_info("开始下载源码包并安装")
-        local_path = os.path.join("packages", "mysql-" + version + "-linux-glibc2.28-x86_64.tar.xz")
-        url = "https://cdn.mysql.com/Downloads/MySQL-8.0/mysql-" + version + "-linux-glibc2.28-x86_64.tar.xz"
-        remote_path = "/usr/local/src/mysql-" + version + "-linux-glibc2.28-x86_64.tar.xz"
-
-        if not remote_download_or_upload(client, url, local_path, remote_path):
-            return None
-                
-        cmds = [
-            "tar xvf " + remote_path + " -C /usr/local/src/",
-            "mv /usr/local/src/mysql-" + version + "-linux-glibc2.28-x86_64 " + install_path,
-            "chown -R mysql:mysql " + install_path,
-            "printf '\nPATH=$PATH:" + install_path + "/bin\nexport PATH\n' >> /etc/profile"
-        ]
-
-        cmd_status = 0
-        for cmd in cmds:
-            output, cmd_status = run_command_live(client, cmd)
-            if cmd_status != 0 :
-                print_error(f"\n命令执行失败: {cmd}")
-                print_warning("中止当前操作，返回上一级菜单\n")
-                break
-
-        if cmd_status == 0:
-            current_version = get_mysql_server_version(client, binary=install_path + "/bin/mysqld")
-            if not current_version:
-                print_error("无法验证已安装的 MySQL 服务端版本，中止后续配置")
-                return None
-            print_info("\n安装完成！\n当前 MySQL 服务端版本：" + current_version)
-            
-            if confirm_yes_no("是否自动配置my.cnf文件？", default=False):
-                print_success("正在配置my.cnf文件...")
-                local_path = os.path.join(CONFIG_DIR, "mysql", "my.cnf")
-                remote_path = "/etc/my.cnf"
-                upload_file_with_vars(client, local_path, remote_path, {'MYSQL_INSTALL_PATH': install_path, 'MYSQL_DATA_DIR': data_dir, 'MYSQL_LOG_DIR': log_dir})
-                cmd = "chown mysql:mysql /etc/my.cnf"
-                run_command_live(client, cmd)
-                print_success("✓ my.cnf文件配置完成")
-                print_warning("⚠ 建议首次初始化之前根据实际需求修改my.cnf文件！")
+    settings = configure('my.cnf', '/etc/my.cnf')
+    if not settings:
+        print_warning('已跳过配置，结束本次安装')
+        return
+    initialized = False
+    command = f'{binary} --defaults-file=/etc/my.cnf --initialize --user=mysql'
+    if confirm_yes_no(change_preview(client, '确认初始化空数据目录？', command), default=False):
+        _require_offline(client)
+        if _checked(client, f'realpath -e -- {data}') != data:
+            raise RuntimeError('初始化前数据目录发生变化')
+        if _checked(client, f'find {data} -mindepth 1 -print -quit'):
+            raise ValueError('数据目录已非空，拒绝初始化')
+        verify_config('/etc/my.cnf', settings)
+        check_result(run_command(client, command))
+        _checked(client, f'test -d {data}/mysql')
+        initialized = True
+        print_success(f'初始化完成，请在 {logs}/mysqld-error.log 查看临时密码并及时修改')
+    unit_path = '/etc/systemd/system/mysqld.service'
+    unit = configure('mysqld.service', unit_path, 'systemctl daemon-reload')
+    if not unit:
+        return
+    if not initialized:
+        print_warning('尚未完成本次初始化，跳过启用及启动')
+        return
+    for action in ('enable', 'start'):
+        command = f'systemctl {action} mysqld'
+        if confirm_yes_no(change_preview(client, '确认执行？', command), default=False):
+            verify_config('/etc/my.cnf', settings)
+            verify_config(unit_path, unit)
+            verify_unit(client, 'mysqld')
+            check_result(run_command(client, command))
+            if action == 'enable':
+                verify_enabled(client, 'mysqld')
             else:
-                print_warning("→ 已跳过my.cnf文件配置")
+                verify_started(client, 'mysqld', (3306,))
+            print_success(f'{command} 验证通过')
+    return True
 
-            if confirm_yes_no("是否初始化MySQL服务？", default=False):
-                print_success("正在初始化MySQL服务，请稍候...")
-                run_command_live(client, install_path + "/bin/mysqld --initialize --user=mysql")
-                print_success("✓ MySQL服务初始化完成")
-                print_info("注意: 初始化完成后会生成临时密码，请查看日志文件获取密码")
-                print_info("日志位置: " + log_dir + "/error.log\n")
-            else:
-                print_warning("→ 已跳过MySQL服务初始化")
-
-            if confirm_yes_no("是否配置systemd守护进程？", default=False):
-                print_success("正在配置systemd守护进程...")
-                local_path = os.path.join(CONFIG_DIR, "mysql", "mysqld.service")
-                remote_path = "/etc/systemd/system/mysqld.service"
-                upload_file_with_vars(client, local_path, remote_path, {'MYSQL_INSTALL_PATH': install_path, 'MYSQL_DATA_DIR': data_dir, 'MYSQL_LOG_DIR': log_dir})
-                run_command_live(client, "systemctl daemon-reload")
-                print_success("✓ systemd守护进程配置完成")
-            else:
-                print_warning("→ 已跳过systemd守护进程配置")
-
-            if confirm_yes_no("是否为MySQL服务配置开机自启动？", default=False):
-                print_success("正在配置开机自启动...")
-                run_command_live(client, "systemctl enable mysqld")
-                print_success("✓ MySQL服务开机自启动配置完成")
-            else:
-                print_warning("→ 已跳过开机自启动配置")
-
-            if confirm_yes_no("是否启动MySQL服务？", default=False):
-                print_success("正在启动MySQL服务...")
-                _, status = run_command_live(client, "systemctl start mysqld")
-                if status != 0:
-                    print_error("✗ MySQL服务启动失败！")
-                else:
-                    print_success("✓ MySQL服务启动成功")
-                    default_password, _, _ = run_command(client, "grep -a \"A temporary password is generated\" /var/log/mysql/mysqld-error.log | tail -n1 | awk '{print $NF}'")
-                    print_info("请手动连接MySQL并修改初始root密码！")
-                    print_info(f"默认root密码为：{default_password}")
-            else:
-                print_warning("→ 已跳过MySQL服务启动")
-
-    else:
-        print_warning(f"返回上一级")
-
-    return None
 
 def upgrade_mysql8(client, version=None):
     # TODO：实现升级逻辑
@@ -321,7 +343,7 @@ def backup_mysql(client):
         print_info(f'MySQL 程序和配置已备份至 {directory}，不含数据库数据')
         return info
     except Exception as exc:
-        print_error(f'MySQL 备份失败 {exc}')
+        print_error(f'MySQL 备份失败 {exc}', log_output=False)
 
 
 def list_mysql_backups(client):
@@ -336,7 +358,7 @@ def list_mysql_backups(client):
             print_warning('未找到 MySQL 备份')
         return dirs
     except Exception as exc:
-        print_error(f'读取 MySQL 备份失败 {exc}')
+        print_error(f'读取 MySQL 备份失败 {exc}', log_output=False)
         return []
 
 
@@ -395,14 +417,14 @@ def rollback_mysql(client):
         try:
             _restore_mysql(client, target, files)
         except (Exception, KeyboardInterrupt) as exc:
-            print_error(f"恢复失败 {exc}，尝试还原 {original['backup_dir']}")
+            print_error(f"恢复失败 {exc}，尝试还原 {original['backup_dir']}", log_output=False)
             _require_offline(client)
             _restore_mysql(client, original, files)
             print_warning('已还原操作前的文件')
             return
         print_success('所选文件已恢复并校验。服务仍需人工核查版本、依赖和配置后启动。')
     except (Exception, KeyboardInterrupt) as exc:
-        print_error(f'MySQL 文件恢复未完成，请检查当前文件和备份 {exc}')
+        print_error(f'MySQL 文件恢复未完成，请检查当前文件和备份 {exc}', log_output=False)
 
 
 def manage_mysql(client):
@@ -425,9 +447,10 @@ def manage_mysql(client):
             print("2. 指定 MySQL 8.0 版本安装")
             print("0. 返回/跳过")
             valid_choices = ['1', '2', '0'] if lts_version else ['2', '0']
-            choice = menu_choice("请选择操作编号: ", valid_choices=valid_choices, default="2" if not lts_version else "0")
+            choice = menu_choice("请选择操作编号: ", valid_choices=valid_choices, default="0")
             if choice == "1":
-                install_mysql(client, version=lts_version)
+                if install_mysql(client, version=lts_version) is False:
+                    return False
             elif choice == "2":
                 while True:
                     input_version = input(Fore.MAGENTA + "请输入完整 MySQL 8.0 版本号 (例如 8.0.46): ").strip()
@@ -438,7 +461,8 @@ def manage_mysql(client):
                 eol = get_eol_date("mysql", version)
                 if eol != "Unknown":
                     print_warning(f"注意: {eol}")
-                install_mysql(client, version=version)
+                if install_mysql(client, version=version) is False:
+                    return False
             elif choice == "0":
                 break
             else:

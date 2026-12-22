@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -u
+umask 077
 
 CPU_WARNING=80
 CPU_CRITICAL=95
@@ -68,6 +69,10 @@ EOF
 }
 
 while [[ $# -gt 0 ]]; do
+  if [[ "$1" != -h && "$1" != --help && -z "${2:-}" ]]; then
+    usage >&2
+    exit 2
+  fi
   case "$1" in
     -o|--output)
       REPORT_ROOT="${2:-}"
@@ -97,8 +102,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+write_failed() {
+  echo '巡检报告写入或发布失败' >&2
+  exit 1
+}
+
 append_body() {
-  cat >> "$BODY_FILE"
+  cat >> "$BODY_FILE" || write_failed
 }
 
 add_alert() {
@@ -188,8 +198,11 @@ collect_system_resources() {
   cpu_mark="$(mark_usage "$cpu_usage" "$CPU_WARNING" "$CPU_CRITICAL")"
   mem_mark="$(mark_usage "$mem_usage" "$MEM_WARNING" "$MEM_CRITICAL")"
   swap_mark="$(mark_usage "$swap_usage" "$SWAP_WARNING" "$SWAP_CRITICAL")"
-  top_cpu="$(ps aux --sort=-%cpu 2>/dev/null | head -11 | awk '{cmd=""; for(i=11;i<=NF;i++) cmd=cmd" "$i; printf "%-10s %-6s %-6s %s\n", $1, $3, $4, cmd}')"
-  top_mem="$(ps aux --sort=-%mem 2>/dev/null | head -11 | awk '{cmd=""; for(i=11;i<=NF;i++) cmd=cmd" "$i; printf "%-10s %-6s %-6s %s\n", $1, $3, $4, cmd}')"
+  top_cpu="$(ps -eo user,pcpu,pmem,comm --sort=-pcpu 2>/dev/null | head -11)"
+  top_mem="$(ps -eo user,pcpu,pmem,comm --sort=-pmem 2>/dev/null | head -11)"
+  if [[ -z "$top_cpu" || -z "$top_mem" ]]; then
+    add_alert '进程资源采集失败'
+  fi
   disks_usage="$(df -hT 2>/dev/null | awk '$2 ~ /^(ext4|xfs)$/ || NR==1 {print $7,$3,$4,$5,$6}')"
 
   if is_critical_usage "$cpu_usage" "$CPU_CRITICAL"; then
@@ -243,7 +256,7 @@ EOF
     elif is_warning_usage "$use_percent" "$DISK_WARNING"; then
       add_alert "⚠️ **磁盘 ${mount} 使用率：** ${use_percent}"
     fi
-    printf '| %s | %s | %s | %s | %s%s |\n' "$mount" "$size" "$used" "$avail" "$use_percent" "$disk_mark" >> "$BODY_FILE"
+    printf '| %s | %s | %s | %s | %s%s |\n' "$mount" "$size" "$used" "$avail" "$use_percent" "$disk_mark" >> "$BODY_FILE" || write_failed
   done <<< "$disks_usage"
 
   append_body <<'EOF'
@@ -324,12 +337,12 @@ EOF
     [[ -z "$loaded_service" ]] && continue
     status_text="$(systemctl is-active "$loaded_service" 2>/dev/null || true)"
     if [[ "$status_text" == "active" ]]; then
-      printf -- '- **%s：** ✅ 运行中\n' "$service_name" >> "$BODY_FILE"
+      printf -- '- **%s：** ✅ 运行中\n' "$service_name" >> "$BODY_FILE" || write_failed
     elif [[ "$status_text" == "inactive" ]]; then
-      printf -- '- **%s：** ❌ 未运行\n' "$service_name" >> "$BODY_FILE"
+      printf -- '- **%s：** ❌ 未运行\n' "$service_name" >> "$BODY_FILE" || write_failed
       add_alert "⚠️ **服务 ${service_name}：** 已安装但未运行"
     else
-      printf -- '- **%s：** ⚠️ %s\n' "$service_name" "${status_text:-状态异常}" >> "$BODY_FILE"
+      printf -- '- **%s：** ⚠️ %s\n' "$service_name" "${status_text:-状态异常}" >> "$BODY_FILE" || write_failed
       add_alert "⚠️ **服务 ${service_name}：** ${status_text:-状态异常}"
     fi
   done
@@ -371,9 +384,10 @@ EOF
 | --- | --- |
 EOF
     while read -r iface addr; do
-      [[ -n "${iface:-}" && -n "${addr:-}" ]] && printf '| %s | %s |\n' "$iface" "$addr" >> "$BODY_FILE"
+      [[ -n "${iface:-}" && -n "${addr:-}" ]] || continue
+      printf '| %s | %s |\n' "$iface" "$addr" >> "$BODY_FILE" || write_failed
     done <<< "$network"
-    printf '\n' >> "$BODY_FILE"
+    printf '\n' >> "$BODY_FILE" || write_failed
   fi
 
   append_body <<'EOF'
@@ -493,6 +507,15 @@ ${content:-未发现 Supervisor 子应用。}
 EOF
 }
 
+safe_excerpt() {
+  local sensitive='密码|口令|密钥|私钥|令牌|pass|pwd|secret|token|authorization|bearer|identified[[:space:]]+by|key|auth|credential|cookie|dsn|://[^/[:space:]]*@|connection[ _-]*string|(database|db)[ _-]*url|akia|akid|ltai|mysql.* -p|redis-cli.* -a'
+  if [[ "${1,,}" =~ $sensitive ]]; then
+    printf '%s' '[含敏感字段，已省略整段日志]'
+  else
+    printf '%s' "$1"
+  fi
+}
+
 collect_log_errors() {
   local journal_content log_path file_content
   append_body <<'EOF'
@@ -502,12 +525,16 @@ EOF
 
   if command -v journalctl >/dev/null 2>&1; then
     journal_content="$(journalctl --since "${LOG_DAYS} days ago" -p err..alert --no-pager 2>&1 | grep -viE 'systemd-coredump|ldapdb_canonuser_plug_init' | tail -n "$LOG_LINES" || true)"
-    [[ -z "$journal_content" ]] && journal_content="未匹配到 err..alert 级别日志。"
+    if [[ -n "$journal_content" ]]; then
+      add_alert '⚠️ journal 匹配到错误日志'
+    else
+      journal_content="未匹配到 err..alert 级别日志。"
+    fi
     append_body <<EOF
 ### systemd journal 错误日志（最近 ${LOG_DAYS} 天内，最近 ${LOG_LINES} 行）
 
 \`\`\`text
-${journal_content}
+$(safe_excerpt "$journal_content")
 \`\`\`
 
 EOF
@@ -525,12 +552,16 @@ EOF
   for log_path in "${LOG_PATHS[@]}"; do
     [[ ! -f "$log_path" ]] && continue
     file_content="$(grep -aiE 'error|failed|fatal|panic|crit|critical|异常' "$log_path" 2>&1 | tail -n "$LOG_LINES" || true)"
-    [[ -z "$file_content" ]] && file_content="文件存在，但未匹配到关键字日志。"
+    if [[ -n "$file_content" ]]; then
+      add_alert "⚠️ 日志匹配到错误关键字 $log_path"
+    else
+      file_content="文件存在，但未匹配到关键字日志。"
+    fi
     append_body <<EOF
 ### 文件日志扫描：${log_path}（关键字匹配最近 ${LOG_LINES} 行）
 
 \`\`\`text
-${file_content}
+$(safe_excerpt "$file_content")
 \`\`\`
 
 EOF
@@ -562,17 +593,17 @@ EOF
     [[ -z "$exporter" ]] && continue
     status_text="$(systemctl is-active "$exporter" 2>/dev/null || true)"
     if [[ "$status_text" == "active" ]]; then
-      printf -- '- **%s：** ✅ 运行中\n' "$exporter" >> "$BODY_FILE"
+      printf -- '- **%s：** ✅ 运行中\n' "$exporter" >> "$BODY_FILE" || write_failed
     else
-      printf -- '- **%s：** ☐ 未运行\n' "$exporter" >> "$BODY_FILE"
+      printf -- '- **%s：** ☐ 未运行\n' "$exporter" >> "$BODY_FILE" || write_failed
       add_alert "⚠️ **监控组件 ${exporter}：** 未运行"
     fi
   done <<< "$exporters"
-  printf '\n' >> "$BODY_FILE"
+  printf '\n' >> "$BODY_FILE" || write_failed
 }
 
 write_report() {
-  local hostname ipaddress timestamp report_dir now_str safe_hostname
+  local hostname ipaddress timestamp report_dir now_str
   hostname="$(safe_cmd 'unknown-host' hostname | tr -d '/\\:*?"<>|')"
   [[ -z "$hostname" ]] && hostname="unknown-host"
   ipaddress="$(ip -o -4 addr 2>/dev/null | awk '!/docker|veth|br-|cni|flannel|kube/ && $2!="lo" {print $4}' | head -1 | cut -d/ -f1)"
@@ -580,11 +611,12 @@ write_report() {
   timestamp="$(date +%Y%m)"
   now_str="$(date '+%Y-%m-%d %H:%M:%S')"
   report_dir="${REPORT_ROOT}/${GROUP}/${timestamp}"
-  mkdir -p "$report_dir"
-  safe_hostname="$hostname"
-  REPORT_FILE="${report_dir}/${ipaddress}_${safe_hostname}.md"
-  BODY_FILE="${REPORT_FILE}.body"
-  : > "$BODY_FILE"
+  mkdir -p -- "$report_dir" || write_failed
+  work="$(mktemp -d -- "$report_dir/.inspection.XXXXXXXXXX")" || write_failed
+  BODY_FILE="$work/body"
+  REPORT_FILE="${report_dir}/${ipaddress}_${hostname}_$(date +%d_%H%M%S)_${work##*.}.md"
+  trap 'rm -f -- "$BODY_FILE" "$work/report"; rmdir -- "$work"' EXIT
+  : > "$BODY_FILE" || write_failed
 
   collect_server_info
   collect_system_resources
@@ -596,6 +628,7 @@ write_report() {
   collect_log_errors
   collect_monitors
 
+  set -e
   {
     printf '# 服务器巡检报告 - %s (%s)\n\n' "$hostname" "$ipaddress"
     printf -- '- 生成时间：`%s`\n\n' "$now_str"
@@ -611,9 +644,8 @@ write_report() {
     fi
     printf '\n---\n\n'
     cat "$BODY_FILE"
-  } > "$REPORT_FILE"
-
-  rm -f "$BODY_FILE"
+  } > "$work/report"
+  ln -T -- "$work/report" "$REPORT_FILE" || write_failed
   printf '巡检完成，报告已生成：%s\n' "$REPORT_FILE"
 }
 

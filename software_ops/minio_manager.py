@@ -6,6 +6,7 @@ from utils.file_utils import CONFIG_DIR, upload_file_with_vars, remote_download_
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no, menu_choice
+from utils.software_check import verify_enabled, verify_started, verify_unit
 
 
 stable_version = "RELEASE.2025-04-22T22-12-26Z"
@@ -13,9 +14,10 @@ stable_version = "RELEASE.2025-04-22T22-12-26Z"
 
 def install_minio(client):
     try:
-        _install_minio(client)
+        return _install_minio(client)
     except Exception as exc:
-        print_error(f'MinIO 安装流程未完成，后续步骤已中止：{exc}')
+        print_error(f'MinIO 安装流程未完成，后续步骤已中止：{exc}', log_output=False)
+        return False
 
 
 def _checked(client, command):
@@ -42,7 +44,8 @@ def _install_minio(client):
         if any(not re.fullmatch(r'(?:/[\w.+-]+)+/?', p) or '..' in p.split('/') for p in (install_path, data_dir)):
             print_error('请输入有效的绝对目录')
             return
-        _checked(client, "mkdir -p " + install_path + "/bin")
+        _checked(client, "mkdir -- " + install_path)
+        _checked(client, "mkdir -- " + install_path + "/bin")
         print_success('MinIO 程序目录已就绪：' + install_path)
         _checked(client, "mkdir -p " + data_dir)
         print_success("Minio数据目录: " + data_dir + "\n")
@@ -68,14 +71,15 @@ def _install_minio(client):
         local_path = os.path.join("packages", "minio.RELEASE.2025-04-22T22-12-26Z")
         remote_path = "/usr/local/src/minio.RELEASE.2025-04-22T22-12-26Z"
 
-        if not remote_download_or_upload(client, url, local_path, remote_path):
+        # 现用镜像同版本 .sha256sum，更新版本时一并核对。
+        digest = '53e2a2cb16c5366ea6fbbc479c19ddb4c6a0948273e752f740fb1fbf27bb817c'
+        if not remote_download_or_upload(client, url, local_path, remote_path, expected_sha256=digest):
             print_error('MinIO 安装包获取失败')
             return None
 
         cmds = [
             "cp -r " + remote_path + " " + install_path + "/bin/minio",
             "chmod +x " + install_path + "/bin/minio",
-            "ln -fs " + install_path + "/bin/minio /usr/local/bin/minio"
         ]
 
         for cmd in cmds:
@@ -88,9 +92,10 @@ def _install_minio(client):
         if stable_version not in version:
             print_error('MinIO 版本验证失败')
             return
+        _checked(client, f'ln -sT {install_path}/bin/minio /usr/local/bin/minio')
         print_success('MinIO 程序安装完成：' + stable_version)
 
-        if confirm_yes_no("是否自动配置minio.conf配置？"):
+        if confirm_yes_no("是否自动配置minio.conf配置？", default=False):
             print_info("正在配置minio.conf文件...")
             local_path = os.path.join(CONFIG_DIR, "minio", "minio.conf")
             remote_path = install_path + "/minio.conf"
@@ -102,6 +107,9 @@ def _install_minio(client):
                 return
             _checked(client, "chown minio:minio " + install_path + "/minio.conf")
             print_success("minio.conf文件配置完成\n")
+        else:
+            print_info('已跳过 minio.conf，结束本次安装，待配置后再启用服务')
+            return
 
         if confirm_yes_no("是否配置systemd守护进程？"):
             local_path = os.path.join(CONFIG_DIR, "minio", "minio.service")
@@ -113,21 +121,23 @@ def _install_minio(client):
             if run_command_live(client, 'systemctl daemon-reload')[1]:
                 print_error('MinIO 服务文件已上传，daemon-reload 失败')
                 return
+            verify_unit(client, 'minio')
             print_success('systemd 守护进程配置完成')
 
-        if confirm_yes_no("是否配置systemd守护进程自启？"):
+        else:
+            return
+        if confirm_yes_no("是否配置systemd守护进程自启？", default=False):
             if run_command_live(client, 'systemctl enable minio')[1]:
                 print_error('MinIO 开机自启配置失败')
                 return
+            verify_enabled(client, 'minio')
             print_success('MinIO 开机自启配置完成')
 
         if confirm_yes_no("是否启动Minio服务？"):
             if run_command_live(client, 'systemctl start minio')[1]:
                 print_error('MinIO 服务启动失败')
                 return
-            if _checked(client, 'systemctl is-active minio').strip() != 'active':
-                print_error('MinIO 启动后状态验证失败')
-                return
+            verify_started(client, 'minio', (9000, 9001))
             print_success('Minio服务启动完成')
 
         state, _, status = run_command(client, 'systemctl is-active firewalld')
@@ -163,7 +173,11 @@ def _install_minio(client):
 def manage_minio(client):
     print_info("Minio最新稳定版：" + stable_version)
     while True:
-        output, _, status = run_command(client, 'minio --version')
+        output, _, status = run_command(client, '/usr/local/bin/minio --version')
+        if status == 127:
+            output, _, status = run_command(client, 'minio --version')
+        if status not in (0, 127) or (not status and not output.strip()):
+            raise RuntimeError('无法确认 MinIO 当前版本，已中止安装')
         current_version = output.splitlines()[0] if not status and output else ''
         print("=== minio软件管理 ===")
         if current_version == "":
@@ -171,7 +185,8 @@ def manage_minio(client):
             print("0. 返回/跳过")
             choice = menu_choice(valid_choices=['1', '0'], default="0", prompt_message="请选择操作编号(默认0): ",)
             if choice == "1":
-                install_minio(client)
+                if install_minio(client) is False:
+                    return False
             elif choice == "0":
                 break
         else:

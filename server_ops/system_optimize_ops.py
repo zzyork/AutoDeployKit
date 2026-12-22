@@ -1,109 +1,91 @@
+import hashlib
 import os
-from utils.ssh_utils import run_command, run_command_live
+import re
+from server_ops.pkg_ops import confirmed_transaction
+from utils.ssh_utils import run_command, check_result, change_preview
 from utils.output import print_info, print_success, print_warning, print_error
-from utils.file_utils import CONFIG_DIR, upload_file, get_local_md5, get_remote_md5
+from utils.file_utils import CONFIG_DIR, upload_file, upload_text, prepare_config, get_local_md5, get_remote_md5
 from utils.choice import confirm_yes_no
 from utils.menu_runner import run_menu
 
+def _verify_cron(client, path, line):
+    check_result(run_command(client, f'test -f {path}'))
+    attrs = check_result(run_command(client, f"stat -c '%u %h %a' {path}"))[0]
+    if attrs not in ('0 1 600', '0 1 640', '0 1 644'):
+        raise RuntimeError('校时任务属主、链接数或权限异常')
+    if check_result(run_command(client, f'cat {path}', strip_output=False))[0] != line:
+        raise RuntimeError('校时任务内容不一致，请先核对')
+
+
+def _verify_chrony(client):
+    _, _, status = run_command(client, 'chronyc waitsync 6 0 0 2')
+    if status:
+        raise RuntimeError('chronyd 已运行，但尚未确认时钟同步，请检查时间源')
+    for command in ('chronyc tracking', 'chronyc sources -v'):
+        print_info(check_result(run_command(client, command))[0], log_output=False)
+    print_success('chronyd 已同步')
+
+
 def configure_ntpdate(client):
-    print_info("配置时间同步服务...")
-
-    ntp_server = "ntp.aliyun.com"
-
-    # 1) 优先使用 ntpdate
-    out, _, _ = run_command(client, "which ntpdate")
-    if out.strip():
-        out, status = run_command_live(client, f"ntpdate {ntp_server}")
-        if status == 0 or ("adjust time" in out) or ("step time" in out):
-            print_success(f"时间同步成功，使用 ntpdate 服务器 {ntp_server}")
-        else:
-            print_error(f"ntpdate 同步失败，输出：{(out).strip()}")
-
-        cron_line = f"0 3 * * * /usr/sbin/ntpdate {ntp_server} >/dev/null 2>&1"
-        tmp_cron = "/tmp/crontab.tmp"
-
-        run_command(client, f"crontab -l > {tmp_cron} || true")
-        out, _, _ = run_command(client, f"grep -F 'ntpdate' {tmp_cron} || true")
-        if not out.strip():
-            run_command(client, f"echo '{cron_line}' >> {tmp_cron}")
-            out, err, status = run_command(client, f"crontab {tmp_cron}")
-            if status == 0:
-                print_success("已添加每日凌晨3点 ntpdate 同步任务")
-            else:
-                print_error(f"添加 ntpdate 定时任务失败，命令输出: {(out + ' ' + err).strip()}")
-        else:
-            print_info("ntpdate 定时同步任务已存在")
-        return
-
-    # 2) ntpdate 不存在：尝试 dnf 是否能找到并安装
-    print_info("ntpdate 未安装，检查 dnf 源是否提供 ntpdate ...")
-    out, err, status = run_command(client, "dnf -q list ntpdate 2>/dev/null || true")
-    not_found = ("No matching Packages" in (out + err)) or ("Error: No matching Packages" in (out + err)) or (not out.strip())
-
-    if not not_found:
-        print_info("dnf 源存在 ntpdate，尝试安装...")
-        out, err, status = run_command(client, "dnf install -y ntpdate")
-        if status == 0:
-            print_success("安装 ntpdate 成功，开始同步...")
-            out, err, status = run_command(client, f"ntpdate {ntp_server}")
-            if status == 0 or ("adjust time" in out) or ("step time" in out):
-                print_success(f"时间同步成功，使用 ntpdate 服务器 {ntp_server}")
-            else:
-                print_error(f"ntpdate 同步失败，输出：{(out + err).strip()}")
-
-            cron_line = f"0 3 * * * /usr/sbin/ntpdate {ntp_server} >/dev/null 2>&1"
-            tmp_cron = "/tmp/crontab.tmp"
-
-            run_command(client, f"crontab -l > {tmp_cron} || true")
-            out, _, _ = run_command(client, f"grep -F 'ntpdate' {tmp_cron} || true")
-            if not out.strip():
-                run_command(client, f"echo '{cron_line}' >> {tmp_cron}")
-                out, err, status = run_command(client, f"crontab {tmp_cron}")
-                if status == 0:
-                    print_success("已添加每日凌晨3点 ntpdate 同步任务")
-                else:
-                    print_error(f"添加 ntpdate 定时任务失败，命令输出: {(out + ' ' + err).strip()}")
-            else:
-                print_info("ntpdate 定时同步任务已存在")
+    server = 'ntp.aliyun.com'
+    for service in ('chronyd', 'ntpd', 'systemd-timesyncd'):
+        state, _, code = check_result(run_command(client, f'systemctl is-active {service}'), (0, 3, 4))
+        if state == 'active' and not code:
+            print_info(f'{service} 已运行，保留现有同步服务')
+            if service == 'chronyd':
+                _verify_chrony(client)
             return
-        else:
-            print_warning(f"安装 ntpdate 失败，改用 chrony。输出：{(out + err).strip()}")
-    else:
-        print_info("dnf 源未找到 ntpdate，改用 chrony。")
-
-    # 3) fallback: chrony
-    print_info("安装并配置 chrony 时间同步服务...")
-    out, err, status = run_command(client, "dnf install -y chrony")
-    if status != 0:
-        print_error(f"安装 chrony 失败，请手动检查。输出：{(out + err).strip()}")
+        if state not in ('inactive', 'unknown'):
+            raise RuntimeError(f'请先核对 {service} 状态')
+    binary, _, missing = check_result(run_command(client, 'command -v ntpdate'), (0, 1))
+    if missing:
+        if not confirmed_transaction(client, 'install', 'chrony'):
+            return
+        path = '/etc/chrony.conf'
+        content = check_result(run_command(client, f'cat {path}', strip_output=False))[0]
+        if not re.search(r'(?m)^\s*(server|pool|peer)\s+', content):
+            updated = content.rstrip('\n') + f'\nserver {server} iburst\n'
+            print_info(f'拟在 {path} 末尾增加 server {server} iburst')
+            plan = prepare_config(client, path, updated)
+            if plan is None or plan.original.digest != hashlib.sha256(content.encode()).hexdigest():
+                raise RuntimeError('chrony 配置发生变化，取消写入')
+            upload_text(client, updated, path, sensitive=False, plan=plan)
+        command = 'systemctl enable --now chronyd'
+        if confirm_yes_no(change_preview(client, '按现有配置启用校时，可能调整系统时间，确认？', command), default=False):
+            check_result(run_command(client, command))
+            check_result(run_command(client, 'systemctl is-active chronyd'))
+            _verify_chrony(client)
         return
 
-    # 配置 /etc/chrony.conf：确保有指定 server
-    conf = "/etc/chrony.conf"
-    out, _, _ = run_command(client, f"test -f {conf} && echo OK || echo NO")
-    if out.strip() != "OK":
-        print_warning(f"未找到 {conf}，尝试继续启用 chronyd（可能路径不同）")
-    else:
-        out, _, _ = run_command(client, f"grep -F 'server {ntp_server}' {conf} >/dev/null 2>&1 && echo YES || echo NO")
-        if out.strip() != "YES":
-            run_command(client, f"cp -a {conf} {conf}.bak.$(date +%Y%m%d%H%M%S) >/dev/null 2>&1 || true")
-            run_command(client, f"echo 'server {ntp_server} iburst' >> {conf}")
-            print_success(f"已写入 chrony NTP 服务器：{ntp_server}")
-        else:
-            print_info(f"chrony NTP 服务器已存在：{ntp_server}")
-
-    # 启用并启动 chronyd
-    out, err, status = run_command(client, "systemctl enable --now chronyd")
-    if status != 0:
-        # 兼容部分无 systemd 环境
-        run_command(client, "service chronyd start || service chrony start || true")
-        run_command(client, "chkconfig chronyd on || chkconfig chrony on || true")
-
-    # 立刻校时（允许失败，不影响常驻同步）
-    out, err, status = run_command(client, "chronyc -a makestep || true")
-    if (out + err).strip():
-        print_info(f"chrony 校时输出：{(out + err).strip()}")
-    print_success("chrony 时间同步已配置完成（常驻服务同步，无需 crontab）")
+    if binary not in ('/usr/sbin/ntpdate', '/usr/bin/ntpdate'):
+        raise ValueError('无法确认 ntpdate 可执行路径')
+    check_result(run_command(client, 'systemctl is-active crond'))
+    cron, err, code = check_result(run_command(client, 'crontab -l', strip_output=False), (0, 1))
+    if (code and (cron or err.strip().lower() != 'no crontab for root')) or (not code and err):
+        raise RuntimeError('无法读取现有定时任务，取消写入')
+    if any('ntpdate' in line for line in cron.splitlines() if not line.lstrip().startswith('#')):
+        print_info('root 已有 ntpdate 定时任务，保留现有配置')
+        return
+    path = '/etc/cron.d/autodeploykit-ntpdate'
+    command = f'{binary} -B {server}'
+    line = f'0 3 * * * root {command}\n'
+    if not check_result(run_command(client, f'test -L {path}'), (0, 1))[2]:
+        raise RuntimeError('拒绝复用链接形式的定时任务')
+    if not check_result(run_command(client, f'test -e {path}'), (0, 1))[2]:
+        _verify_cron(client, path, line)
+        print_info('每日校时任务已存在')
+        return
+    # cronie 可能拒绝多硬链接文件，单行任务用独占创建并核对权限与内容。
+    write = f'dd of={path} conv=excl,fsync oflag=nofollow status=none'
+    if not confirm_yes_no(change_preview(client, f'立即渐进校时并新建 {path}，确认？\n{line}', command, write), default=False):
+        return
+    latest = check_result(run_command(client, 'crontab -l', strip_output=False), (0, 1))
+    if latest != (cron, err, code) or not check_result(run_command(client, f'test -e {path}'), (0, 1))[2]:
+        raise RuntimeError('确认期间定时任务发生变化，取消校时')
+    check_result(run_command(client, command))
+    check_result(run_command(client, write, stdin_text=line))
+    _verify_cron(client, path, line)
+    print_success('已配置每日凌晨 3 点渐进校时')
 
 
 def optimize_vimrc(client):
@@ -126,16 +108,16 @@ def optimize_vimrc(client):
         return
 
     # 上传覆盖
-    upload_file(client, local_vimrc_path, remote_vimrc_path)
+    upload_file(client, local_vimrc_path, remote_vimrc_path, config=True)
     print_success("上传并覆盖了远程 ~/.vimrc 配置文件")
 
 def disable_selinux(client):
     # 检查 SELinux 当前状态
     print_info("检查 SELinux 状态 ...")
-    output, err, _ = run_command(client, "getenforce")
+    output, err, code = run_command(client, "getenforce")
     selinux_status = output.strip().lower()
 
-    if err or selinux_status not in ["enforcing", "permissive", "disabled"]:
+    if code or err or selinux_status not in ["enforcing", "permissive", "disabled"]:
         print_error("无法确定 SELinux 状态，跳过处理")
         return
 
@@ -144,23 +126,13 @@ def disable_selinux(client):
         print_success("SELinux 已处于关闭状态")
         return
 
-    if not confirm_yes_no("是否禁用 SELinux？", default=False):
-        print_warning("保留 SELinux 当前状态")
-        return
-    print_info("正在设置 SELinux 为 disabled ...")
-    run_command(client, "setenforce 0")
+    print_warning('保留 SELinux 当前策略')
 
-    cmd = "sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config"
-    _, status = run_command_live(client, cmd)
-    if status == 0:
-        print_success("SELinux 配置修改成功（需重启生效）")
-    else:
-        print_error("修改 SELinux 配置失败")
 
 operations = {
     "1": ("配置时钟同步", configure_ntpdate),
     "2": ("配置 vim", optimize_vimrc),
-    "3": ("禁用 SELinux", disable_selinux),
+    "3": ("查看 SELinux 状态", disable_selinux),
 }
 
 def manage_system_optimize(clients):

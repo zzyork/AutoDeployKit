@@ -5,7 +5,62 @@ import time
 
 from paramiko import SSHException
 
-from utils.ssh_utils import run_command
+from utils.server_utils import listen_query
+from utils.ssh_utils import check_result, run_command
+
+
+def _properties(output):
+    return dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+
+
+def verify_unit(client, service):
+    unit = service.removesuffix('.service') + '.service'
+    command = f'systemctl show -p LoadState -p FragmentPath -p NeedDaemonReload {shlex.quote(unit)}'
+    output = check_result(run_command(client, command))[0]
+    properties = _properties(output)
+    if (properties.get('LoadState') != 'loaded'
+            or properties.get('FragmentPath') != '/etc/systemd/system/' + unit
+            or properties.get('NeedDaemonReload') != 'no'):
+        raise RuntimeError(f'{unit} 未加载预期配置或配置已变更，请核对服务文件')
+
+
+def verify_enabled(client, service):
+    state, _, code = run_command(client, f'systemctl is-enabled {shlex.quote(service)}')
+    if code or state.strip() != 'enabled':
+        raise RuntimeError(f'{service} 未确认持久开机自启')
+
+
+def verify_started(client, service, ports=()):
+    """等待服务启动，指定端口必须由该服务主进程监听。"""
+    command = f'systemctl show -p ActiveState -p MainPID {shlex.quote(service)}'
+    for attempt in range(11):
+        status = _properties(check_result(run_command(client, command))[0])
+        state = status.get('ActiveState')
+        if state == 'active':
+            if not ports:
+                return
+            pid = status.get('MainPID', '')
+            if not re.fullmatch('[1-9][0-9]*', pid):
+                raise RuntimeError(f'{service} 主进程 PID 无效')
+            for port in ports:
+                sockets = check_result(run_command(client, listen_query(port, process=True)))[0]
+                if f'pid={pid},' not in sockets:
+                    break
+            else:
+                current = _properties(check_result(run_command(client, command))[0])
+                if current.get('ActiveState') == 'active' and current.get('MainPID') == pid:
+                    return
+        elif state != 'activating':
+            raise RuntimeError(f'{service} 启动后未处于 active 状态（{state}）')
+        if attempt < 10:
+            time.sleep(1)
+    raise RuntimeError(f'{service} 启动验证超时，请核对服务状态和监听端口 {ports}')
+
+
+def verify_version(output, expected):
+    match = re.search(r'(?<![0-9.])[0-9]+[.][0-9]+[.][0-9]+[a-zA-Z0-9.-]*', output)
+    if not match or match[0] != expected:
+        raise RuntimeError(f'安装版本与预期 {expected} 不一致')
 
 
 def _probe(client, command):
@@ -110,9 +165,7 @@ def check_software_started(
                 f"-- {shlex.quote(service_name)}"
             )
             service = checks["systemd"] = _probe(client, command)
-            properties = dict(
-                line.split("=", 1) for line in service["stdout"].splitlines() if "=" in line
-            )
+            properties = _properties(service["stdout"])
             service["success"] = (
                 service["exit_code"] == 0
                 and properties.get("LoadState") == "loaded"

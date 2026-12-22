@@ -1,4 +1,5 @@
 import os
+import re
 import shlex
 from urllib.parse import urlencode
 
@@ -6,17 +7,24 @@ import requests
 from colorama import Fore
 
 from utils.choice import confirm_yes_no, menu_choice
-from utils.file_utils import download_file, upload_file
+from utils.file_utils import download_and_upload
 from utils.output import print_error, print_info, print_success, print_warning
-from utils.ssh_utils import run_command, run_command_live
+from utils.ssh_utils import run_command, run_command_live, check_result
 
 
-def get_current_jdk_version(client):
-    current_version, _, _ = run_command(
-        client,
-        r"java -version 2>&1 | awk -F'\"' '/version/ {print $2; exit}'",
-    )
-    return current_version.strip() if current_version else ""
+def get_current_jdk_version(client, binary=None):
+    candidates = [binary] if binary else ['java', '/usr/bin/java', '/usr/local/bin/java']
+    if not binary:
+        paths, _, _ = check_result(run_command(client, 'ls -d -- /usr/local/jdk*/bin/java'), (0, 2))
+        candidates.extend(p for p in paths.splitlines() if re.fullmatch('/usr/local/jdk[0-9._-]+/bin/java', p))
+    for path in candidates:
+        out, err, code = check_result(run_command(client, shlex.quote(path) + ' -version'), (0, 127))
+        if code == 0:
+            match = re.search(r'version "([^"\n]+)"', out + err)
+            if not match:
+                raise RuntimeError('无法解析 Java 版本')
+            return match[1]
+    return ''
 
 
 def get_foojay_jdk_package(major_version, distribution="temurin"):
@@ -56,12 +64,15 @@ def get_foojay_jdk_package(major_version, distribution="temurin"):
         if not download_url:
             continue
         filename = item.get("filename") or os.path.basename(download_url.split("?", 1)[0])
+        if not re.fullmatch(r'[A-Za-z0-9_+.-]+[.]tar[.]gz', filename) or not download_url.startswith('https://'):
+            continue
         version = item.get("java_version") or item.get("jdk_version") or str(major_version)
         distribution = item.get("distribution") or "OpenJDK"
         return {
             "version": str(version),
             "url": download_url,
             "filename": filename,
+            "info_url": item.get("links", {}).get("pkg_info_uri"),
             "distribution": distribution,
         }
 
@@ -72,7 +83,31 @@ def get_foojay_jdk_package(major_version, distribution="temurin"):
     return None
 
 
+def _jdk_digest(package):
+    info_url = package.get('info_url')
+    if not info_url:
+        return None
+    if not re.fullmatch(r'https://api[.]foojay[.]io/disco/v3[.]0/ids/[a-zA-Z0-9-]+', info_url):
+        raise RuntimeError('Foojay 包详情地址异常')
+    try:
+        with requests.get(info_url, timeout=(5, 20)) as response:
+            response.raise_for_status()
+            info, = response.json()['result']
+    except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError('无法核对 Foojay 包详情') from exc
+    if not isinstance(info, dict) or info.get('filename') != package['filename']:
+        raise RuntimeError('Foojay 包详情与选定文件不一致')
+    if str(info.get('checksum_type')).lower() != 'sha256':
+        return None
+    digest = str(info.get('checksum')).lower()
+    if not re.fullmatch('[a-f0-9]{64}', digest):
+        raise RuntimeError('Foojay SHA256 无效')
+    return digest
+
+
 def install_jdk(client, major_version):
+    if not re.fullmatch('[1-9][0-9]*', str(major_version)):
+        raise ValueError('JDK 主版本号必须为正整数')
     package = get_foojay_jdk_package(major_version)
     if not package:
         print_error(f"未找到JDK{major_version}的稳定版本信息")
@@ -95,8 +130,7 @@ def install_jdk(client, major_version):
     print_info(f"开始安装JDK{major_version} " + stable_version + "......\n")
     print_success(f"JDK{major_version}将安装到: " + install_path + "\n")
 
-    output, _, status = run_command(client, f"test -e {shlex.quote(install_path)} && echo exists")
-    if status == 0 and output.strip() == "exists":
+    if check_result(run_command(client, f"test -e {shlex.quote(install_path)}"), (0, 1))[2] == 0:
         print_error("安装目录已存在，请更换目录或手动处理后重试：" + install_path)
         return None
 
@@ -109,8 +143,7 @@ def install_jdk(client, major_version):
     quoted_install_path = shlex.quote(install_path)
 
     try:
-        download_file(url, local_path)
-        upload_file(client, local_path, remote_path)
+        download_and_upload(client, url, local_path, remote_path, expected_sha256=_jdk_digest(package))
     except RuntimeError as e:
         print_error(f"本地下载或上传失败，中止安装: {e}")
         print_warning("返回上一级菜单\n")
@@ -118,7 +151,7 @@ def install_jdk(client, major_version):
     
 
     cmds = [
-        f"mkdir -p {quoted_install_path}",
+        f"mkdir -- {quoted_install_path}",
         f"tar zxf {quoted_remote_path} -C {quoted_install_path} --strip-components=1",
     ]
 
@@ -129,27 +162,16 @@ def install_jdk(client, major_version):
             print_warning("中止当前操作，返回上一级菜单\n")
             return None
 
-    if confirm_yes_no("是否配置JAVA_HOME环境变量？", default=True):
-        profile_content = (
-            f"cat >> {shlex.quote('/etc/profile')} <<'EOF'\n"
-            "{\n"
-            f"export JAVA_HOME={install_path}\n"
-            f"export PATH=$PATH:{install_path}/bin\n"
-            "}\n"
-            "EOF"
-        )
-        _, cmd_status = run_command_live(client, profile_content)
-        if cmd_status == 0:
-            _, source_status = run_command_live(client, "source /etc/profile")
-            if source_status == 0:
-                print_success("JAVA_HOME环境变量配置完成\n")
-            else:
-                print_error("/etc/profile 加载失败")
-        else:
-            print_error("JAVA_HOME环境变量配置失败")
-
-    run_command_live(client, "java -version")
-    current_version = get_current_jdk_version(client)
+    current_version = get_current_jdk_version(client, install_path.rstrip('/') + '/bin/java')
+    actual = current_version.removeprefix('1.').replace('_', '.')
+    expected = stable_version.removeprefix('1.').split('+')[0].replace('_', '.')
+    if actual.split('.')[0] != str(major_version) or ('.' in expected and actual.split('+')[0] != expected):
+        print_error(f'Java 版本验证失败，预期 {stable_version}，实际 {current_version or "未知"}')
+        return False
+    if confirm_yes_no("是否配置JAVA_HOME环境变量？", default=False):
+        profile = f'\nexport JAVA_HOME={quoted_install_path}\nexport PATH="$PATH:$JAVA_HOME/bin"\n'
+        check_result(run_command(client, 'tee -a /etc/profile', stdin_text=profile))
+        print_success("JAVA_HOME 已写入，重新登录后生效")
     print_info("安装完成！当前Java版本：" + current_version)
     return None
 
@@ -170,7 +192,8 @@ def manage_jdk(client):
             if not major_version:
                 print_error("主版本号不能为空")
                 continue
-            install_jdk(client, major_version)
+            if install_jdk(client, major_version) is False:
+                return False
         elif choice == "0":
             break
         else:
