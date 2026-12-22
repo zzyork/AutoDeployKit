@@ -2,6 +2,7 @@ import datetime
 import re
 import sys
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 
 from colorama import init, Fore, Style
@@ -20,11 +21,11 @@ _sensitive = re.compile(
 )
 
 
-def _get_active_buffer():
+def _get_active_buffer() -> list[str] | None:
     return getattr(_output_state, "buffer", None)
 
 
-def _flush_console(buffer):
+def _flush_console(buffer: list[str]) -> None:
     if not buffer:
         return
     with _output_lock:
@@ -32,7 +33,7 @@ def _flush_console(buffer):
         sys.stdout.flush()
 
 
-def _write_console(formatted_msg):
+def _write_console(formatted_msg: str) -> None:
     buffer = _get_active_buffer()
     if buffer is not None:
         buffer.append(f"{formatted_msg}\n")
@@ -42,7 +43,7 @@ def _write_console(formatted_msg):
 
 
 @contextmanager
-def buffer_output():
+def buffer_output() -> Iterator[None]:
     buffer = _get_active_buffer()
     if buffer is not None:
         yield
@@ -60,7 +61,7 @@ def buffer_output():
         _flush_console(buffer)
 
 
-def log(msg):
+def log(msg: object) -> None:
     msg = str(msg).strip()
     if _sensitive.search(msg) or '\n' in msg or '\r' in msg or '执行失败：' in msg:
         msg = '[敏感或多行内容已省略]'
@@ -69,45 +70,39 @@ def log(msg):
         f.write(f"[{timestamp}] {msg}\n")
 
 
-def print_info(msg, *, log_output=True):
+def _status(msg: object, level: str, prefix: str, log_output: bool) -> None:
+    _write_console(f"\n{prefix}{Style.BRIGHT}{msg}{Style.RESET_ALL}")
+    if log_output:
+        log(f"{level}: {msg}")
+
+
+def print_info(msg: object, *, log_output: bool = True) -> None:
     """输出信息；敏感运行数据可通过 log_output=False 禁止写日志。"""
-    formatted_msg = f"\nℹ️  {Fore.CYAN}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
-    _write_console(formatted_msg)
-    if log_output:
-        log(f"INFO: {msg}")
+    _status(msg, "INFO", "ℹ️  " + Fore.CYAN, log_output)
 
-def print_success(msg, *, log_output=True):
-    formatted_msg = f"\n✅ {Fore.GREEN}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
-    _write_console(formatted_msg)
-    if log_output:
-        log(f"SUCCESS: {msg}")
+def print_success(msg: object, *, log_output: bool = True) -> None:
+    _status(msg, "SUCCESS", "✅ " + Fore.GREEN, log_output)
 
-def print_warning(msg, *, log_output=True):
-    formatted_msg = f"\n⚠️  {Fore.YELLOW}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
-    _write_console(formatted_msg)
-    if log_output:
-        log(f"WARNING: {msg}")
+def print_warning(msg: object, *, log_output: bool = True) -> None:
+    _status(msg, "WARNING", "⚠️  " + Fore.YELLOW, log_output)
 
-def error_count():
+def error_count() -> int:
     # 旧菜单操作可能仅调用 print_error 后返回 None。
     return getattr(_output_state, 'errors', 0)
 
 
-def print_error(msg, *, log_output=True):
+def print_error(msg: object, *, log_output: bool = True) -> None:
     _output_state.errors = error_count() + 1
-    formatted_msg = f"\n❌ {Fore.RED}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
-    _write_console(formatted_msg)
-    if log_output:
-        log(f"ERROR: {msg}")
+    _status(msg, "ERROR", "❌ " + Fore.RED, log_output)
 
-def print_header(msg):
+def print_header(msg: object) -> None:
     formatted_msg = f"\n{Fore.BLUE}{Style.BRIGHT}{'='*50}{Style.RESET_ALL}"
     formatted_msg += f"\n{Fore.BLUE}{Style.BRIGHT}  {msg}{Style.RESET_ALL}"
     formatted_msg += f"\n{Fore.BLUE}{Style.BRIGHT}{'='*50}{Style.RESET_ALL}\n"
     _write_console(formatted_msg)
     log(f"HEADER: {msg}")
 
-def print_step(msg, step_num=None, total_steps=None):
+def print_step(msg: object, step_num: int | None = None, total_steps: int | None = None) -> None:
     if step_num and total_steps:
         prefix = f"📍 步骤 {step_num}/{total_steps}"
     else:

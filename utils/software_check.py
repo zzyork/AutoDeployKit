@@ -2,18 +2,36 @@ import math
 import re
 import shlex
 import time
+from collections.abc import Sequence
+from typing import NotRequired, TypedDict
 
-from paramiko import SSHException
+from paramiko import SSHClient, SSHException
 
 from utils.server_utils import listen_query
 from utils.ssh_utils import check_result, run_command
 
 
-def _properties(output):
+class _Probe(TypedDict):
+    command: str | None
+    stdout: str
+    stderr: str
+    exit_code: int | None
+    success: bool
+    error_matches: NotRequired[list[str]]
+
+
+class _StartupResult(TypedDict):
+    success: bool
+    attempts: int
+    checks: dict[str, _Probe]
+    warnings: list[str]
+
+
+def _properties(output: str) -> dict[str, str]:
     return dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
 
 
-def verify_unit(client, service):
+def verify_unit(client: SSHClient, service: str) -> None:
     unit = service.removesuffix('.service') + '.service'
     command = f'systemctl show -p LoadState -p FragmentPath -p NeedDaemonReload {shlex.quote(unit)}'
     output = check_result(run_command(client, command))[0]
@@ -24,13 +42,13 @@ def verify_unit(client, service):
         raise RuntimeError(f'{unit} 未加载预期配置或配置已变更，请核对服务文件')
 
 
-def verify_enabled(client, service):
+def verify_enabled(client: SSHClient, service: str) -> None:
     state, _, code = run_command(client, f'systemctl is-enabled {shlex.quote(service)}')
     if code or state.strip() != 'enabled':
         raise RuntimeError(f'{service} 未确认持久开机自启')
 
 
-def verify_started(client, service, ports=()):
+def verify_started(client: SSHClient, service: str, ports: Sequence[str | int] = ()) -> None:
     """等待服务启动，指定端口必须由该服务主进程监听。"""
     command = f'systemctl show -p ActiveState -p MainPID {shlex.quote(service)}'
     for attempt in range(11):
@@ -57,13 +75,13 @@ def verify_started(client, service, ports=()):
     raise RuntimeError(f'{service} 启动验证超时，请核对服务状态和监听端口 {ports}')
 
 
-def verify_version(output, expected):
+def verify_version(output: str, expected: str) -> None:
     match = re.search(r'(?<![0-9.])[0-9]+[.][0-9]+[.][0-9]+[a-zA-Z0-9.-]*', output)
     if not match or match[0] != expected:
         raise RuntimeError(f'安装版本与预期 {expected} 不一致')
 
 
-def _probe(client, command):
+def _probe(client: SSHClient, command: str) -> _Probe:
     try:
         stdout, stderr, exit_code = run_command(client, command)
     except (OSError, SSHException) as exc:
@@ -77,7 +95,7 @@ def _probe(client, command):
     }
 
 
-def _has_live_process(check):
+def _has_live_process(check: _Probe) -> bool:
     if check["exit_code"] != 0:
         return False
     for line in check["stdout"].splitlines():
@@ -88,17 +106,17 @@ def _has_live_process(check):
 
 
 def check_software_started(
-    client,
+    client: SSHClient,
     *,
-    service_name=None,
-    process_name=None,
-    log_path=None,
-    success_pattern=None,
-    error_pattern=r"\b(error|failed|fatal|panic|exception|critical)\b|address already in use",
-    retries=3,
-    interval=2,
-    log_lines=100,
-):
+    service_name: str | None = None,
+    process_name: str | None = None,
+    log_path: str | None = None,
+    success_pattern: str | None = None,
+    error_pattern: str | None = r"\b(error|failed|fatal|panic|exception|critical)\b|address already in use",
+    retries: int = 3,
+    interval: float = 2,
+    log_lines: int = 100,
+) -> _StartupResult:
     """Check a Linux daemon through an existing SSH client using read-only commands.
 
     At least one of service_name/process_name is required. All requested runtime
@@ -155,7 +173,7 @@ def check_software_started(
     error_regex = re.compile(error_pattern, re.IGNORECASE) if error_pattern else None
 
     for attempt in range(1, retries + 1):
-        checks = {}
+        checks: dict[str, _Probe] = {}
         warnings = []
         properties = {}
         if service_name:
@@ -219,7 +237,7 @@ def check_software_started(
                 warnings.append("日志中发现错误关键字，请检查 logs.error_matches")
 
         success = runtime_ok and (ready_regex is None or checks["logs"]["success"])
-        result = {
+        result: _StartupResult = {
             "success": bool(success),
             "attempts": attempt,
             "checks": checks,

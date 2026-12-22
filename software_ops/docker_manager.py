@@ -128,4 +128,4 @@ def manage_docker(client):
                 return
             if install(client) is False:
                 return False
-        print(f'已安装{binary}，版本：{version}')
+        print_info(f'已安装{binary}，版本：{version}', log_output=False)

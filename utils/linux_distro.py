@@ -1,11 +1,22 @@
 """Identify a remote Linux distribution without conflating it with RPM compatibility."""
 
 import shlex
+from typing import TypedDict
+
+from paramiko import SSHClient
 
 from utils.ssh_utils import run_command
 
 
-def _parse_os_release(content):
+class _Distribution(TypedDict):
+    id: str
+    version_id: str
+    pretty_name: str
+    id_like: tuple[str, ...]
+    el_series: str | None
+
+
+def _parse_os_release(content: str) -> _Distribution:
     values = {}
     for line in content.splitlines():
         key, separator, value = line.partition("=")
@@ -47,7 +58,7 @@ def _parse_os_release(content):
     }
 
 
-def get_linux_distribution(client):
+def get_linux_distribution(client: SSHClient) -> _Distribution:
     """Read /etc/os-release via an existing SSH client; reject unsupported RPM series.
 
     el_series is an RPM packaging hint, not a claim that a derivative is CentOS.

@@ -6,7 +6,14 @@ import shlex
 import typer
 
 from colorama import Fore
-from utils.file_utils import CONFIG_DIR, download_file, upload_text, upload_file_with_vars, get_stable_version, remote_download_or_upload, format_systemd_env_value as _format_systemd_env_value
+from utils.file_utils import (
+    CONFIG_DIR,
+    format_systemd_env_value as _format_systemd_env_value,
+    get_stable_version,
+    remote_download_or_upload,
+    upload_file_with_vars,
+    upload_text,
+)
 from utils.output import print_info, print_error, print_success, print_warning
 from utils.ssh_utils import check_result, run_command, run_command_live
 from utils.choice import confirm_yes_no, menu_choice
@@ -480,7 +487,7 @@ def manage_redis(client):
             elif choice == "0":
                 break
             else:
-                print("无效选项，请重新输入")
+                print_warning("无效选项，请重新输入", log_output=False)
         else:
             print_success("当前Redis版本：" + current_version)
             print("1. 备份当前 Redis 版本")
@@ -497,4 +504,4 @@ def manage_redis(client):
             elif choice == "0":
                 break
             else:
-                print("无效选项，请重新输入")
+                print_warning("无效选项，请重新输入", log_output=False)

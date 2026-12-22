@@ -5,7 +5,7 @@ import re
 from utils.ssh_utils import run_command, run_command_live, check_result, change_preview
 from utils.file_utils import CONFIG_DIR, prepare_config, upload_text, compare_file_content
 from utils.output import print_info, print_success, print_warning, print_error
-from utils.choice import confirm_yes_no, menu_choice
+from utils.choice import confirm_yes_no
 from colorama import Fore
 
 LIMITS_FILE = "/etc/security/limits.conf"

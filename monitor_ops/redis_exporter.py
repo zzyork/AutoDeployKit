@@ -1,16 +1,17 @@
-import os
 import re
 from pathlib import Path
 from string import Template
 from getpass import getpass
 
 from colorama import Fore
+from paramiko import SSHClient
 
 from utils.file_utils import CONFIG_DIR, get_stable_version, upload_text, format_systemd_env_value, upload_file_with_vars, remote_download_or_upload
 from utils.output import print_info, print_error, print_success
 from utils.ssh_utils import run_command, run_command_live, check_result, change_preview
 from utils.server_utils import is_valid_ip, listen_query, tcp_port
-from utils.software_check import verify_enabled, verify_started, verify_version, verify_unit
+from utils.software_check import verify_enabled, verify_started, verify_unit
+from monitor_ops import exporter_package, unpack_exporter
 from utils.choice import confirm_yes_no
 
 
@@ -26,7 +27,7 @@ def _listening(client, port):
     return bool(out.strip())
 
 
-def install_redis_exporter(client):
+def install_redis_exporter(client: SSHClient) -> bool | None:
     out, err, code = check_result(run_command(client, f'{INSTALL_DIR}/redis_exporter --version'), (0, 127))
     if code == 0:
         print_info(f'redis_exporter 已安装：{out or err}')
@@ -65,21 +66,19 @@ def install_redis_exporter(client):
     unit = Template(template.read_text(encoding='utf-8')).substitute(variables)
     target = f'/etc/systemd/system/{SERVICE_NAME}.service'
     archive = f'redis_exporter-v{version}.linux-amd64.tar.gz'
-    url = f'https://github.com/oliver006/redis_exporter/releases/download/v{version}/{archive}'
-    package = '/usr/local/src/' + archive
-    commands = [f'mkdir -m 755 -- {INSTALL_DIR}',
-                f'tar --no-same-owner --strip-components=1 -xzf {package} -C {INSTALL_DIR}']
+    url, local_path, package, commands = exporter_package(
+        'oliver006/redis_exporter', version, archive, INSTALL_DIR
+    )
     actions = ['systemctl daemon-reload', f'systemctl enable --now {SERVICE_NAME}']
     print_info(change_preview(client, f"下载 {url} 到 {package}\n{variables['ENV_FILE']} (0600)\n"
                               f'REDIS_PASSWORD=<已隐藏>\n{target}\n{unit}', *commands, *actions), log_output=False)
     if not confirm_yes_no('确认安装并启动 redis_exporter？', default=False):
         return
-    if not remote_download_or_upload(client, url, os.path.join('packages', archive), package, manifest='sha256sums.txt'):
+    if not remote_download_or_upload(client, url, local_path, package, manifest='sha256sums.txt'):
         return False
-    for command in commands:
-        check_result(run_command_live(client, command))
-    out, err, _ = check_result(run_command(client, f'{INSTALL_DIR}/redis_exporter --version'))
-    verify_version(out or err, version)
+    unpack_exporter(
+        client, commands, f'{INSTALL_DIR}/redis_exporter', version, run_command_live, run_command
+    )
     upload_text(client, env, variables['ENV_FILE'], sensitive=True, plan=None)
     attrs = check_result(run_command(client, f"stat -c '%u %a' -- {variables['ENV_FILE']}"))[0]
     if attrs != '0 600':
@@ -96,7 +95,7 @@ def install_redis_exporter(client):
     return True
 
 
-def manage_redis_exporter(client):
+def manage_redis_exporter(client: SSHClient) -> bool | None:
     try:
         return install_redis_exporter(client)
     except RuntimeError as exc:

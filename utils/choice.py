@@ -1,4 +1,12 @@
-def confirm_yes_no(prompt_message, default=None, input_func=input, print_func=print):
+from collections.abc import Callable, Iterable
+
+
+def confirm_yes_no(
+    prompt_message: str,
+    default: bool | None = None,
+    input_func: Callable[[str], str] = input,
+    print_func: Callable[[str], None] = print,
+) -> bool:
     """
     获取用户选择确认
 
@@ -41,13 +49,13 @@ def confirm_yes_no(prompt_message, default=None, input_func=input, print_func=pr
 
 
 def menu_choice(
-    prompt_message="请选择操作编号: ",
-    valid_choices=None,
-    default=None,
-    allow_blank_as_default=True,
-    input_func=input,
-    print_func=print,
-):
+    prompt_message: str = "请选择操作编号: ",
+    valid_choices: Iterable[str | int] | None = None,
+    default: str | int | None = None,
+    allow_blank_as_default: bool = True,
+    input_func: Callable[[str], str] = input,
+    print_func: Callable[[str], None] = print,
+) -> str:
     choice_set = set(map(str, valid_choices)) if valid_choices is not None else None
     default_str = str(default) if default is not None else None
 
@@ -65,11 +73,8 @@ def menu_choice(
         if choice_set is None:
             if user_input:
                 return user_input
-        else:
-            if user_input in choice_set:
-                return user_input
-
-        if choice_set is None:
             print_func("无效选项，请重新输入")
+        elif user_input in choice_set:
+            return user_input
         else:
             print_func(f"无效选项，请重新输入（可选：{', '.join(sorted(choice_set))}）")

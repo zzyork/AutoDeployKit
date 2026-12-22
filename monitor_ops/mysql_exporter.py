@@ -2,12 +2,14 @@ import os
 from getpass import getpass
 
 from colorama import Fore
+from paramiko import SSHClient
 
 from utils.file_utils import CONFIG_DIR, get_stable_version, upload_file_with_vars, remote_download_or_upload
-from utils.software_check import verify_enabled, verify_started, verify_version, verify_unit
+from utils.software_check import verify_enabled, verify_started, verify_unit
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live, check_result
 from utils.server_utils import is_valid_ip, listen_query, tcp_port
+from monitor_ops import check_start_port, exporter_package, unpack_exporter
 from utils.choice import confirm_yes_no
 
 
@@ -16,7 +18,7 @@ INSTALL_DIR = "/usr/local/mysqld-exporter"
 SERVICE_NAME = "mysqld-exporter"
 
 
-def install_mysqld_exporter(client):
+def install_mysqld_exporter(client: SSHClient) -> bool | None:
     out, err, code = check_result(run_command(client, f"{INSTALL_DIR}/mysqld_exporter --version"), (0, 127))
     if code == 0:
         installed_output = (out or err).splitlines()[0]
@@ -38,16 +40,15 @@ def install_mysqld_exporter(client):
         return False
 
     archive = f'mysqld_exporter-{stable_version}.linux-amd64.tar.gz'
-    local_path = os.path.join('packages', archive)
-    url = f'https://github.com/prometheus/mysqld_exporter/releases/download/v{stable_version}/{archive}'
-    remote_path = f'/usr/local/src/{archive}'
+    url, local_path, remote_path, commands = exporter_package(
+        'prometheus/mysqld_exporter', stable_version, archive, INSTALL_DIR
+    )
     if not remote_download_or_upload(client, url, local_path, remote_path, manifest='sha256sums.txt'):
         return None
 
-    check_result(run_command_live(client, f'mkdir -m 755 -- {INSTALL_DIR}'))
-    check_result(run_command_live(client, f'tar --no-same-owner --strip-components=1 -xzf {remote_path} -C {INSTALL_DIR}'))
-    out, err, _ = check_result(run_command(client, f'{INSTALL_DIR}/mysqld_exporter --version'))
-    verify_version(out or err, stable_version)
+    unpack_exporter(
+        client, commands, f'{INSTALL_DIR}/mysqld_exporter', stable_version, run_command_live, run_command
+    )
     print_info("\n请在需要监控的数据库创建mysqld_exporter用户并赋予权限\n示例：\nCREATE USER 'mysqld_exporter'@'%' IDENTIFIED BY '<独立强密码>' WITH MAX_USER_CONNECTIONS 3;\nGRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO 'mysqld_exporter'@'%';\nFLUSH PRIVILEGES;\n", log_output=False)
     db_host = input(Fore.MAGENTA + "请输入数据库地址：").strip()
     while not is_valid_ip(db_host):
@@ -81,8 +82,7 @@ def install_mysqld_exporter(client):
     upload_file_with_vars(client, local_path, remote_path, {"EXPORTER_PORT": exporter_port})
     check_result(run_command(client, "systemctl daemon-reload"))
     verify_unit(client, SERVICE_NAME)
-    if check_result(run_command(client, listen_query(exporter_port)))[0].strip():
-        raise RuntimeError(f'启动前端口 {exporter_port} 已被占用')
+    check_start_port(exporter_port, run_command(client, listen_query(exporter_port)))
     check_result(run_command(client, f"systemctl enable --now {SERVICE_NAME}"))
 
     verify_enabled(client, SERVICE_NAME)
@@ -90,7 +90,7 @@ def install_mysqld_exporter(client):
     print_success(f'mysqld-exporter 启动、自启及端口 {exporter_port} 验证通过')
 
 
-def manage_mysql_exporter(client):
+def manage_mysql_exporter(client: SSHClient) -> bool | None:
     try:
         return install_mysqld_exporter(client)
     except RuntimeError as exc:

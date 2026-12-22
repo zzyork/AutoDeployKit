@@ -134,7 +134,7 @@
 | `monitor_ops/node_exporter.py` | node-exporter 安装与发行校验、已有安装的独立服务配置、自启、端口归属和指标检查 | `install_node_exporter`、`manage_node_exporter` |
 | `monitor_ops/mysql_exporter.py` | mysqld-exporter 发行清单校验、安装、版本、自启及端口归属验证及凭据配置 | `install_mysqld_exporter`、`manage_mysql_exporter` |
 | `monitor_ops/redis_exporter.py` | redis-exporter 发行清单校验、安装、密码文件属主与权限核验、版本、自启与端口归属复查 | `install_redis_exporter`、`manage_redis_exporter` |
-| `monitor_ops/__init__.py` | 包标识 | 无公开入口 |
+| `monitor_ops/__init__.py` | Exporter 发行包路径、解压与版本校验、启动端口复查 | `exporter_package`、`unpack_exporter`、`check_start_port` |
 
 ### `software_ops/`：软件管理
 
@@ -192,7 +192,7 @@
 | `config/prometheus/` | Prometheus、node、MySQL、Redis exporter 配置和 service 模板 |
 | `config/redis/` | Redis systemd service 模板 |
 | `config/supervisor/` | Supervisor 本机监听配置、service 和程序 ini 模板 |
-| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 主机选择与批量结果、防火墙、云 DNS、共享输出、资源打包、巡检汇总、挂载预检、SSH 与配置写入、三阶段整改实施与验收边界 |
+| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 主机选择与批量结果、防火墙、云 DNS、共享输出、资源打包、巡检汇总、挂载预检、SSH 与配置写入、公共接口、Exporter 安装流程及各阶段验收范围 |
 | `docs/workflows/server-init.md` | 独立服务器初始化流程；必要项、可选项、重复执行与验收要求，说明现有模块复用边界 |
 | `README.md` | 中文项目介绍、功能、环境、安装和使用说明 |
 | `README.en.md` | 英文项目说明 |

@@ -4,6 +4,7 @@ import sys
 import configparser
 import shlex
 
+from utils.output import print_error, print_warning
 from utils.ssh_utils import close_ssh_client, ssh_connect
 
 def _match_entries(pattern, filename):
@@ -21,7 +22,7 @@ def _match_entries(pattern, filename):
     except configparser.Error:
         sys.exit("错误：hosts 格式错误，请检查分组、地址及重复条目")
     if not read_files:
-        print(f"错误：未找到hosts文件：{filename}")
+        print_error(f"错误：未找到hosts文件：{filename}", log_output=False)
         sys.exit(1)
 
     sections = config.sections()
@@ -40,7 +41,7 @@ def _match_entries(pattern, filename):
         if len(entries) == before:
             unmatched.append(token)
     if unmatched:
-        print(f"错误：以下目标未匹配到主机，整批中止：{'、'.join(unmatched)}")
+        print_error(f"错误：以下目标未匹配到主机，整批中止：{'、'.join(unmatched)}", log_output=False)
         sys.exit(1)
     return entries
 
@@ -127,7 +128,7 @@ def parse_host_pattern(pattern, filename="hosts"):
 def load_hosts(pattern, filename="hosts"):
     hosts = [host for _, host in _resolve_hosts(pattern, filename)]
     if not hosts:
-        print(f"错误：未找到匹配的主机模式：{pattern}")
+        print_error(f"错误：未找到匹配的主机模式：{pattern}", log_output=False)
         sys.exit(1)
     return hosts
 
@@ -193,10 +194,10 @@ def main():
     try:
         module = importlib.import_module(f"{module_name}.main")
     except ModuleNotFoundError:
-        print(f"错误：找不到模块 {module_name}")
+        print_error(f"错误：找不到模块 {module_name}", log_output=False)
         sys.exit(1)
     except Exception as e:
-        print(f"导入模块 {module_name}.main 出错: {e}")
+        print_error(f"导入模块 {module_name}.main 出错: {e}", log_output=False)
         sys.exit(1)
 
     hosts = load_hosts(host_pattern)
@@ -210,14 +211,14 @@ def main():
                 clients.append((entry['host'], client))
             except Exception as e:
                 if isinstance(e, ValueError):
-                    print("请检查 SSH 地址、端口及跳板机认证配置")
-                print(f"连接失败 {entry['host']}: {type(e).__name__}")
+                    print_warning("请检查 SSH 地址、端口及跳板机认证配置", log_output=False)
+                print_error(f"连接失败 {entry['host']}: {type(e).__name__}", log_output=False)
 
         failed = len(hosts) - len(clients)
         if failed:
-            print(f"连接成功 {len(clients)} 台，失败 {failed} 台")
+            print_warning(f"连接成功 {len(clients)} 台，失败 {failed} 台", log_output=False)
         if not clients and module_name != "server_check":
-            print("无可用连接，程序退出。")
+            print_error("无可用连接，程序退出。", log_output=False)
             sys.exit(1)
         if module_name == 'server_check' and failed:
             result = module.run(clients, connection_failures=failed)
@@ -226,7 +227,7 @@ def main():
         if result is False or failed:
             sys.exit(1)
     except Exception as exc:
-        print(f"错误：模块 {module_name} 执行失败（{type(exc).__name__}）")
+        print_error(f"错误：模块 {module_name} 执行失败（{type(exc).__name__}）", log_output=False)
         sys.exit(1)
     finally:
         for _, client in clients:

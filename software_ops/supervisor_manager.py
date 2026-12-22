@@ -335,9 +335,9 @@ def manage_supervisor(client):
             elif choice == "0":
                 break
             else:
-                print("无效选项，请重新输入")
+                print_warning("无效选项，请重新输入", log_output=False)
         else:
-            print("Supervisor已安装，当前版本：" + current_version)
+            print_info("Supervisor已安装，当前版本：" + current_version, log_output=False)
             print("========== ini子应用配置菜单 ==========")
             print("1. 创建子应用")
             print("2. 修改子应用")

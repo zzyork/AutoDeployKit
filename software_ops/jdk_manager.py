@@ -197,4 +197,4 @@ def manage_jdk(client):
         elif choice == "0":
             break
         else:
-            print("无效选项，请重新输入")
+            print_warning("无效选项，请重新输入", log_output=False)

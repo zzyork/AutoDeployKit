@@ -4,8 +4,6 @@ from .redis_manager import manage_redis
 from .rabbitmq_manager import install_rabbitmq
 from .elasticsearch_manager import manage_elasticsearch
 
-from colorama import Fore, Style
-from utils.output import print_info, print_warning, print_error
 from utils.menu_runner import run_menu
 
 # 注册所有操作：编号 -> (描述, 函数)

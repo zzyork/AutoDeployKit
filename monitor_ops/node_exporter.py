@@ -1,11 +1,13 @@
 import os
 
 from colorama import Fore
+from paramiko import SSHClient
 
 from utils.file_utils import CONFIG_DIR, get_stable_version, upload_file_with_vars, remote_download_or_upload
-from utils.software_check import verify_enabled, verify_started, verify_version, verify_unit
+from utils.software_check import verify_enabled, verify_started, verify_unit
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live, check_result
+from monitor_ops import check_start_port, exporter_package, unpack_exporter
 from utils.choice import confirm_yes_no
 from utils.server_utils import listen_query, tcp_port
 
@@ -41,7 +43,7 @@ def _check_metrics(client, port):
     return code == 0 and any(line.startswith('node_exporter_build_info{') for line in output.splitlines())
 
 
-def install_node_exporter(client):
+def install_node_exporter(client: SSHClient) -> bool | None:
     binary = f'{INSTALL_DIR}/node_exporter'
     if _path_exists(client, INSTALL_DIR):
         version = _get_installed_version(client, binary)
@@ -67,15 +69,14 @@ def install_node_exporter(client):
             return
 
         archive = f'node_exporter-{stable_version}.linux-amd64.tar.gz'
-        local_path = os.path.join('packages', archive)
-        url = f'https://github.com/prometheus/node_exporter/releases/download/v{stable_version}/{archive}'
-        remote_path = f'/usr/local/src/{archive}'
+        url, local_path, remote_path, commands = exporter_package(
+            'prometheus/node_exporter', stable_version, archive, INSTALL_DIR
+        )
         if not remote_download_or_upload(client, url, local_path, remote_path, manifest='sha256sums.txt', wget_args=("--tries=3",)):
             return None
-        check_result(run_command_live(client, f'mkdir -m 755 -- {INSTALL_DIR}'))
-        check_result(run_command_live(client, f'tar --no-same-owner --strip-components=1 -xzf {remote_path} -C {INSTALL_DIR}'))
-        out, err, _ = check_result(run_command(client, f'{INSTALL_DIR}/node_exporter --version'))
-        verify_version(out or err, stable_version)
+        unpack_exporter(
+            client, commands, f'{INSTALL_DIR}/node_exporter', stable_version, run_command_live, run_command
+        )
         if not confirm_yes_no('是否自动配置systemd守护？', default=False):
             print_info('已跳过服务配置和启动检查')
             return
@@ -87,8 +88,7 @@ def install_node_exporter(client):
     check_result(run_command(client, 'systemctl daemon-reload'))
     verify_unit(client, SERVICE_NAME)
     if confirm_yes_no('是否启动node-exporter服务？', default=False):
-        if check_result(run_command(client, listen_query(listen_port)))[0].strip():
-            raise RuntimeError(f'启动前端口 {listen_port} 已被占用')
+        check_start_port(listen_port, run_command(client, listen_query(listen_port)))
         check_result(run_command(client, f'systemctl start {SERVICE_NAME}'))
         verify_started(client, SERVICE_NAME, (listen_port,))
         if not _check_metrics(client, listen_port):
@@ -100,5 +100,5 @@ def install_node_exporter(client):
     print_info('请将 node-exporter 的指标端口添加到 Prometheus 配置中')
     
 
-def manage_node_exporter(client):
+def manage_node_exporter(client: SSHClient) -> bool | None:
     return install_node_exporter(client)

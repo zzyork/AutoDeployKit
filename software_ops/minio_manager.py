@@ -190,5 +190,5 @@ def manage_minio(client):
             elif choice == "0":
                 break
         else:
-            print("已安装minio，版本：" + current_version)
+            print_info("已安装minio，版本：" + current_version, log_output=False)
             break

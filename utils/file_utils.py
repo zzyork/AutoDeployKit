@@ -1,7 +1,9 @@
 import gzip
 import lzma
 import threading
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum
 import stat
 import os
 import posixpath
@@ -18,7 +20,7 @@ import difflib
 from datetime import datetime, timezone
 
 import requests
-from paramiko import SSHException
+from paramiko import SSHClient, SSHException
 from utils.choice import confirm_yes_no
 from utils.output import _sensitive, print_error, print_info, print_success, print_warning
 from utils.ssh_utils import _build_remote_command, change_preview, check_result, run_command, run_command_live
@@ -26,12 +28,12 @@ from utils.ssh_utils import _build_remote_command, change_preview, check_result,
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 
 
-def get_local_md5(filepath):
+def get_local_md5(filepath: str | Path) -> str:
     """计算本地文件的 MD5 哈希值"""
     with open(filepath, 'rb') as f:
         return hashlib.file_digest(f, 'md5').hexdigest()
 
-def get_remote_md5(client, remote_path):
+def get_remote_md5(client: SSHClient, remote_path: str) -> str:
     output, _, status = run_command(client, f"md5sum -- {shlex.quote(str(remote_path))}")
     return output.split()[0] if not status and output else ''
 
@@ -84,7 +86,7 @@ def _compression_to_check(path, expected):
     return None
 
 
-def download_file(url, dest, *, expected_sha256=None):
+def download_file(url: str, dest: str | Path, *, expected_sha256: str | None = None) -> bool:
     return bool(_download_digest(url, dest, expected_sha256))
 
 
@@ -206,7 +208,9 @@ def _missing(client, remote_path, sensitive):
     return False
 
 
-def check_upload_target(client, remote_path, digest, *, sensitive=False):
+def check_upload_target(
+    client: SSHClient, remote_path: str, digest: str, *, sensitive: bool = False
+) -> bool:
     if _missing(client, remote_path, sensitive):
         return True
     path = shlex.quote(str(remote_path))
@@ -256,7 +260,7 @@ class _Replacement:
     staged: _FileState
 
     @property
-    def commands(self):
+    def commands(self) -> tuple[str, str, str, str]:
         target = shlex.quote(self.private)
         mode = 0o600 if self.sensitive else self.original.mode
         return (
@@ -267,7 +271,10 @@ class _Replacement:
         )
 
 
-def prepare_config(client, remote_path, content, *, sensitive=False, force=False):
+def prepare_config(
+    client: SSHClient, remote_path: str, content: str | bytes, *,
+    sensitive: bool = False, force: bool = False,
+) -> _Replacement | None:
     """先确认替换计划。新建或复用时返回 None，发布时仍需检查目标。"""
     name = str(remote_path)
     data = content.encode('utf-8') if isinstance(content, str) else content
@@ -386,7 +393,8 @@ def _publish(client, private, remote_path, digest, sensitive):
         raise RuntimeError('发布后摘要校验失败')
 
 
-_AUTO = object()
+class _PlanMode(Enum):
+    AUTO = 'auto'
 
 
 def _upload(client, source, remote_path, force, sensitive, plan, expected_sha256=None):
@@ -399,7 +407,7 @@ def _upload(client, source, remote_path, force, sensitive, plan, expected_sha256
         _verify_package(digest, expected_sha256)
 
     with _upload_locks[hash(str(remote_path)) % len(_upload_locks)]:
-        if plan is _AUTO:
+        if plan is _PlanMode.AUTO:
             plan = prepare_config(client, remote_path, source, sensitive=sensitive, force=force)
         if plan is not None:
             if (plan.client is not client or plan.name != str(remote_path) or plan.digest != digest
@@ -428,19 +436,27 @@ def _upload(client, source, remote_path, force, sensitive, plan, expected_sha256
     print_info(f'上传完成: {remote_path}')
 
 
-def upload_file(client, local_path, remote_path, *, force=False, sensitive=False, config=False, expected_sha256=None):
+def upload_file(
+    client: SSHClient, local_path: str | Path, remote_path: str, *,
+    force: bool = False, sensitive: bool = False, config: bool = False,
+    expected_sha256: str | None = None,
+) -> None:
     """安装包仅独占新建。配置文件需先预览和确认才能替换。"""
     try:
         with open(local_path, 'rb') as stream:
             if config or sensitive:
-                _upload(client, stream.read(), remote_path, force, sensitive, _AUTO, expected_sha256)
+                _upload(client, stream.read(), remote_path, force, sensitive, _PlanMode.AUTO, expected_sha256)
             else:
                 _upload(client, stream, remote_path, force, sensitive, None, expected_sha256)
     except (OSError, SSHException) as exc:
         raise RuntimeError(f'上传失败（{type(exc).__name__}）') from None
 
 
-def upload_text(client, content, remote_path, *, force=False, sensitive=True, plan=_AUTO):
+def upload_text(
+    client: SSHClient, content: str, remote_path: str, *,
+    force: bool = False, sensitive: bool = True,
+    plan: _Replacement | _PlanMode | None = _PlanMode.AUTO,
+) -> None:
     """配置只经 SSH 标准输入传输。"""
     try:
         _upload(client, content.encode('utf-8'), remote_path, force, sensitive, plan)
@@ -448,15 +464,21 @@ def upload_text(client, content, remote_path, *, force=False, sensitive=True, pl
         raise RuntimeError(f'配置上传失败（{type(exc).__name__}）') from None
 
 
-def download_and_upload(client, url, local_path, remote_path, *, expected_sha256=None):
+def download_and_upload(
+    client: SSHClient, url: str, local_path: str | Path, remote_path: str, *,
+    expected_sha256: str | None = None,
+) -> None:
     digest = _download_digest(url, local_path, expected_sha256)
     if not digest:
         raise RuntimeError('本地下载失败')
     upload_file(client, local_path, remote_path, expected_sha256=digest)
 
 
-def remote_download_or_upload(client, url, local_path, remote_path, failure_message="本地上传也失败，中止安装", *,
-                              wget_args=(), expected_sha256=None, manifest=None):
+def remote_download_or_upload(
+    client: SSHClient, url: str, local_path: str | Path, remote_path: str,
+    failure_message: str = "本地上传也失败，中止安装", *,
+    wget_args: Sequence[str] = (), expected_sha256: str | None = None, manifest: str | None = None,
+) -> bool:
     """远程下载最多等待 300 秒，超时或失败后本地下载并上传。"""
     if not posixpath.isabs(str(remote_path)):
         raise ValueError('下载目标必须是绝对路径')
@@ -537,15 +559,18 @@ def format_systemd_env_value(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def upload_file_with_vars(client, local_path, remote_path, variables: dict, *, force=False, sensitive=None, create_only=False):
+def upload_file_with_vars(
+    client: SSHClient, local_path: str | Path, remote_path: str, variables: Mapping[str, object], *,
+    force: bool = False, sensitive: bool | None = None, create_only: bool = False,
+) -> None:
     template = Template(Path(local_path).read_text(encoding='utf-8'))
     if sensitive is None:
         sensitive = any(re.search(r'pass|secret|token|key|program_command', name, re.I) for name in variables)
     return upload_text(client, template.safe_substitute(variables), remote_path,
-                       force=force, sensitive=sensitive, plan=None if create_only else _AUTO)
+                       force=force, sensitive=sensitive, plan=None if create_only else _PlanMode.AUTO)
 
 
-def compare_file_content(client, filepath, remote_path):
+def compare_file_content(client: SSHClient, filepath: str | Path, remote_path: str) -> str:
     """比较本地文件和远程文件的内容差异，返回远程文件相对于本地文件多出来或缺少的内容"""
     try:
         with open(filepath, 'r', encoding='utf-8') as f:

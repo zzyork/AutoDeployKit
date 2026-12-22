@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 import shlex
 import threading
+from typing import BinaryIO
 import time
 
 import paramiko
@@ -88,17 +89,17 @@ def _load_private_key(key_file):
 
 
 def ssh_connect(
-    host,
-    user,
-    password=None,
-    key_file=None,
-    port=22,
-    proxy=None,
-    proxy_user=None,
-    proxy_password=None,
-    proxy_keyfile=None,
-    proxy_port=22,
-):
+    host: str,
+    user: str,
+    password: str | None = None,
+    key_file: str | Path | None = None,
+    port: str | int = 22,
+    proxy: str | None = None,
+    proxy_user: str | None = None,
+    proxy_password: str | None = None,
+    proxy_keyfile: str | Path | None = None,
+    proxy_port: str | int | None = 22,
+) -> paramiko.SSHClient:
     _validate_address(host)
     port = _port(port)
     if proxy:
@@ -153,7 +154,7 @@ def ssh_connect(
         raise
 
 
-def close_ssh_client(client):
+def close_ssh_client(client: paramiko.SSHClient | None) -> None:
     """关闭目标连接及其代理连接（如有）"""
     proxy_client = getattr(client, "_proxy_client", None)
 
@@ -216,7 +217,15 @@ def _background(func, *args):
     return result
 
 
-def run_command(client, command, strip_output=True, *, elevate=True, stdin_text=None, timeout_seconds=None):
+def run_command(
+    client: paramiko.SSHClient,
+    command: str,
+    strip_output: bool = True,
+    *,
+    elevate: bool = True,
+    stdin_text: str | bytes | BinaryIO | None = None,
+    timeout_seconds: float | None = None,
+) -> tuple[str, str, int]:
     """默认最多等待一小时。超时关闭本次通道，远端进程可能仍在运行。"""
     deadline = _deadline(timeout_seconds)
     full_command = _build_remote_command(client, command, elevate=elevate)
@@ -276,7 +285,14 @@ def run_command(client, command, strip_output=True, *, elevate=True, stdin_text=
             channel.close()
 
 
-def run_command_live(client, command, timeout_seconds=None, *, use_pty=True, elevate=True):
+def run_command_live(
+    client: paramiko.SSHClient,
+    command: str,
+    timeout_seconds: float | None = None,
+    *,
+    use_pty: bool = True,
+    elevate: bool = True,
+) -> tuple[str, int]:
     """执行远程命令；可不提权；等待超时不发送终止信号。"""
     deadline = _deadline(timeout_seconds)
     full_command = _build_remote_command(client, command, elevate=elevate)
@@ -317,13 +333,15 @@ def _build_remote_command(client, command, *, elevate=True):
     return command
 
 
-def change_preview(client, description, *commands):
+def change_preview(client: paramiko.SSHClient, description: str, *commands: str) -> str:
     """供交互确认使用，命令参数须已排除凭据。"""
     target = getattr(client, '_target_label', None) or '当前连接'
     return '\n'.join([f'{target}：{description}', *(_build_remote_command(client, cmd) for cmd in commands)])
 
 
-def check_result(result, expected=(0,)):
+def check_result[T: (tuple[str, int], tuple[str, str, int])](
+    result: T, expected: tuple[int, ...] = (0,)
+) -> T:
     """按允许退出码检查普通或实时命令，保留原元组。"""
     if result[-1] not in expected:
         raise RuntimeError(f"远程命令执行失败（退出码 {result[-1]}）")

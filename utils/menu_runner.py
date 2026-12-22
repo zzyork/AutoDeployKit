@@ -1,12 +1,17 @@
 # utils/menu_runner.py
 import inspect
-from typing import Optional
+from collections.abc import Callable, Mapping
 
 from colorama import Fore, Style
+from paramiko import SSHClient
 
 from utils.output import error_count, print_error, print_info, print_warning
 
-def run_menu(title: str, operations: dict, clients: Optional[list] = None) -> bool:
+def run_menu(
+    title: str,
+    operations: Mapping[str, tuple[str, Callable[..., object]]],
+    clients: list[tuple[str, SSHClient]] | None = None,
+) -> bool:
     success = True
 
     while True:
