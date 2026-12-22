@@ -4,7 +4,7 @@ import datetime
 import re
 import shlex
 from colorama import Fore
-from utils.file_utils import download_file, upload_file, upload_file_with_vars, get_stable_version, get_eol_date, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, download_file, upload_file, upload_file_with_vars, get_stable_version, get_eol_date, remote_download_or_upload
 from utils.output import print_info, print_error, print_success, print_warning
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no, menu_choice
@@ -97,7 +97,7 @@ def install_mysql(client, version=None):
             
             if confirm_yes_no("是否自动配置my.cnf文件？", default=False):
                 print_success("正在配置my.cnf文件...")
-                local_path = os.path.join("config", "mysql", "my.cnf")
+                local_path = os.path.join(CONFIG_DIR, "mysql", "my.cnf")
                 remote_path = "/etc/my.cnf"
                 upload_file_with_vars(client, local_path, remote_path, {'MYSQL_INSTALL_PATH': install_path, 'MYSQL_DATA_DIR': data_dir, 'MYSQL_LOG_DIR': log_dir})
                 cmd = "chown mysql:mysql /etc/my.cnf"
@@ -118,7 +118,7 @@ def install_mysql(client, version=None):
 
             if confirm_yes_no("是否配置systemd守护进程？", default=False):
                 print_success("正在配置systemd守护进程...")
-                local_path = os.path.join("config", "mysql", "mysqld.service")
+                local_path = os.path.join(CONFIG_DIR, "mysql", "mysqld.service")
                 remote_path = "/etc/systemd/system/mysqld.service"
                 upload_file_with_vars(client, local_path, remote_path, {'MYSQL_INSTALL_PATH': install_path, 'MYSQL_DATA_DIR': data_dir, 'MYSQL_LOG_DIR': log_dir})
                 run_command_live(client, "systemctl daemon-reload")

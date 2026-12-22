@@ -6,7 +6,7 @@ import shlex
 
 from utils.ssh_utils import close_ssh_client, ssh_connect
 
-def parse_host_pattern(pattern, filename="hosts"):
+def _match_entries(pattern, filename):
     """
     Parse host pattern supporting:
     - IP addresses: 192.168.1.10, 192.168.1.10,192.168.1.11
@@ -24,48 +24,27 @@ def parse_host_pattern(pattern, filename="hosts"):
         print(f"错误：未找到hosts文件：{filename}")
         sys.exit(1)
 
-    # Handle 'all' pattern
-    if pattern == "all":
-        hosts = []
-        for section in config.sections():
-            for line in config.items(section):
-                hosts.append((section, line))
-        return hosts
+    sections = config.sections()
+    tokens = [pattern] if pattern in sections else pattern.split(',')
+    entries = []
+    for token in dict.fromkeys(item.strip() for item in tokens if item.strip()):
+        if token == 'all' or token in sections:
+            for section in (sections if token == 'all' else [token]):
+                entries.extend((section, line) for line in config.items(section))
+        else:
+            matches = [(section, (token, config[section][token]))
+                       for section in sections if token in config[section]]
+            if not matches:
+                print(f"警告：IP地址 '{token}' 在hosts文件中未找到")
+            entries.extend(matches)
+    return entries
 
-    # Check if it's a group name
-    if pattern in config.sections():
-        return [(pattern, line) for line in config.items(pattern)]
-
-    # Handle IP addresses (comma-separated)
-    ip_list = [ip.strip() for ip in pattern.split(",") if ip.strip()]
-    hosts = []
-    
-    for ip in ip_list:
-        found = False
-        for section in config.sections():
-            for line in config.items(section):
-                if line[0] == ip:
-                    hosts.append((section, line))
-                    found = True
-                    break
-            if found:
-                break
-        if not found:
-            print(f"警告：IP地址 '{ip}' 在hosts文件中未找到")
-    
-    return hosts
-
-def load_hosts(pattern, filename="hosts"):
+def _resolve_hosts(pattern, filename):
     """
     Load hosts based on pattern (IP, group name, or 'all')
     """
-    host_entries = parse_host_pattern(pattern, filename)
-    
-    if not host_entries:
-        print(f"错误：未找到匹配的主机模式：{pattern}")
-        sys.exit(1)
-
-    hosts = []
+    host_entries = _match_entries(pattern, filename)
+    connections = {}
     for section, line in host_entries:
         host = line[0]
         if not host.strip() or "=" in host:
@@ -104,7 +83,16 @@ def load_hosts(pattern, filename="hosts"):
         except ValueError:
             sys.exit(f"错误：[{section}] 主机 {host} 的端口必须为 1–65535 的整数")
 
-        hosts.append({
+        connection = (params['user'], port, params.get('password'), params.get('key_file'),
+                      params.get('vip') or host, params.get('proxy'), params.get('proxy_user'),
+                      params.get('proxy_password'), params.get('proxy_keyfile'), params.get('proxy_port'))
+        if host in connections:
+            first_section, previous = connections[host]
+            if previous != connection:
+                sys.exit(f"错误：主机 {host} 在 [{first_section}] 和 [{section}] 的连接配置冲突，请指定单个分组")
+            continue
+        connections[host] = section, connection
+        yield (section, line), {
             "host": host,
             "user": params.get("user"),
             "port": params.get("port"),
@@ -120,8 +108,20 @@ def load_hosts(pattern, filename="hosts"):
             "lan_ip": params.get("lan_ip"),
             "remark": params.get("remark"),
             "group": section  # Add group information
-        })
+        }
+
+
+def parse_host_pattern(pattern, filename="hosts"):
+    return [entry for entry, _ in _resolve_hosts(pattern, filename)]
+
+
+def load_hosts(pattern, filename="hosts"):
+    hosts = [host for _, host in _resolve_hosts(pattern, filename)]
+    if not hosts:
+        print(f"错误：未找到匹配的主机模式：{pattern}")
+        sys.exit(1)
     return hosts
+
 
 def main():
     parser = argparse.ArgumentParser(
@@ -141,7 +141,7 @@ def main():
             epilog=f"示例: %(prog)s webservers；%(prog)s all",
         )
         command.add_argument(
-            "host_pattern", help="主机组名、单个 IP、逗号分隔的多个 IP 或 all（读取 hosts 文件）",
+            "host_pattern", help="组名或 IP（多个用逗号分隔），或 all（读取 hosts 文件）",
         )
     modules.add_parser(
         "cloud_ops", help="云服务管理（无需主机参数）",
@@ -175,7 +175,8 @@ def main():
     if module_name == "cloud_ops":
         from cloud_ops.main import run
 
-        run()
+        if run() is False:
+            sys.exit(1)
         return
 
     host_pattern = args.host_pattern
@@ -198,16 +199,24 @@ def main():
             client = ssh_connect(target_host, entry['user'], entry.get("password"), entry.get("key_file"), entry.get("port"), entry.get("proxy"), entry.get("proxy_user"), entry.get("proxy_password"), entry.get("proxy_keyfile"), entry.get("proxy_port"))
             clients.append((entry['host'], client))
         except Exception as e:
-            print(f"连接失败 {entry['host']}: {e}")
+            print(f"连接失败 {entry['host']}: {type(e).__name__}")
 
-    if not clients:
+    failed = len(hosts) - len(clients)
+    if failed:
+        print(f"连接成功 {len(clients)} 台，失败 {failed} 台")
+    if not clients and module_name != "server_check":
         print("无可用连接，程序退出。")
         sys.exit(1)
 
     try:
-        module.run(clients)
-    except TypeError:
-        print(f"错误：模块 {module_name}.run() 函数参数不匹配")
+        if module_name == 'server_check' and failed:
+            result = module.run(clients, connection_failures=failed)
+        else:
+            result = module.run(clients)
+        if result is False or failed:
+            sys.exit(1)
+    except Exception as exc:
+        print(f"错误：模块 {module_name} 执行失败（{type(exc).__name__}）")
         sys.exit(1)
     finally:
         for _, client in clients:

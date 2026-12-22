@@ -1,7 +1,6 @@
-import re
 import shlex
 
-from server_check.common import DEFAULT_CONFIG, FAILED, SKIPPED, valid_service_state
+from server_check.common import DEFAULT_CONFIG, FAILED, SERVICE_NAME, SKIPPED, valid_service_state
 from utils.ssh_utils import run_command
 
 
@@ -31,7 +30,7 @@ def service_status(client, filename, config=None, alerts=None):
         for service_name, candidates in services:
             loaded_service = None
             for candidate in candidates:
-                if not isinstance(candidate, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", candidate):
+                if not isinstance(candidate, str) or not SERVICE_NAME.fullmatch(candidate):
                     alerts.append(FAILED + f"{service_name} 服务名无效")
                     continue
                 info, _, status = run_command(client, f"systemctl show -p LoadState --value {shlex.quote(candidate)} 2>/dev/null")

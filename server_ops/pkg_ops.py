@@ -1,9 +1,10 @@
+import os
 import re
 import shlex
 from colorama import Fore
 from utils.ssh_utils import run_command, run_command_live
 from utils.output import print_info, print_success, print_warning, print_error
-from utils.file_utils import upload_file_with_vars
+from utils.file_utils import CONFIG_DIR, upload_file_with_vars
 from utils.choice import confirm_yes_no, menu_choice
 
 REPO_DIR_CANDIDATES = ["/etc/dnf.repos.d", "/etc/yum.repos.d"]
@@ -75,7 +76,7 @@ def get_repo_dir(client):
     default_dir = REPO_DIR_CANDIDATES[0]
     _, err, status = run_command(client, f"mkdir -p {shlex.quote(default_dir)}")
     if status != 0:
-        print_warning(f"创建默认 repo 目录 {default_dir} 失败: {err}")
+        print_error(f"创建默认 repo 目录 {default_dir} 失败: {err}")
     return default_dir
 
 
@@ -96,7 +97,7 @@ def list_repo_files(client):
             f"find {quoted_dir} -maxdepth 1 -type f -name '*.repo' -print 2>/dev/null | sort"
         )
         if status != 0:
-            print_warning(f"扫描 repo 目录 {repo_dir} 失败: {err}")
+            print_error(f"扫描 repo 目录 {repo_dir} 失败: {err}")
             continue
         repo_files.extend([line.strip() for line in out.splitlines() if line.strip()])
 
@@ -115,7 +116,7 @@ def upgrade_packages(client):
     if status == 0:
         print_success("软件包升级完成")
     else:
-        print_warning("软件包升级可能有错误")
+        print_error(f"软件包升级失败，退出码 {status}")
 
 def install_base_deps(client):
     deps = "unzip zip vim git net-tools lrzsz bind-utils dos2unix sysstat irqbalance tree nmap iptraf gcc gcc-c++ rsync net-snmp openssh-clients lvm2 wget bc glibc-headers python3 telnet"
@@ -124,6 +125,8 @@ def install_base_deps(client):
 
     if status == 0:
         print_success("基础依赖包安装完成")
+    else:
+        print_error(f"基础依赖包安装失败，退出码 {status}")
 
 def install_base_tools(client):
     tools = "htop iotop tar make ntpdate lsof"
@@ -131,6 +134,8 @@ def install_base_tools(client):
     _, status = run_command_live(client, f"dnf install -y --skip-broken {tools}")
     if status == 0:
         print_success("基础工具包安装完成")
+    else:
+        print_error(f"基础工具包安装失败，退出码 {status}")
 
 def backup_dnf_repo(client, filepath):
     backup_path = filepath + ".bak"
@@ -265,7 +270,7 @@ def add_dnf_repo(client):
     }
     
     # 模板文件路径和目标路径
-    template_path = "config/linux/temp.repo"
+    template_path = os.path.join(CONFIG_DIR, "linux", "temp.repo")
     repo_dir = get_repo_dir(client)
     remote_path = f"{repo_dir.rstrip('/')}/{repo_name}.repo"
     
@@ -281,7 +286,7 @@ def add_dnf_repo(client):
         if status == 0:
             print_success("dnf缓存重新加载完成")
         else:
-            print_warning("dnf缓存重新加载可能有问题")
+            print_error(f"dnf 缓存重新加载失败，退出码 {status}")
             
     except Exception as e:
         print_error(f"添加dnf源失败: {e}")
@@ -353,7 +358,7 @@ def delete_dnf_repo(client):
                 if status == 0:
                     print_success("dnf缓存重新加载完成")
                 else:
-                    print_warning("dnf缓存重新加载可能有问题")
+                    print_error(f"dnf 缓存重新加载失败，退出码 {status}")
             else:
                 print_info("取消删除操作")
         else:

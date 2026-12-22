@@ -4,7 +4,7 @@ from getpass import getpass
 
 from colorama import Fore
 
-from utils.file_utils import get_stable_version, download_file, upload_file, upload_file_with_vars, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, get_stable_version, download_file, upload_file, upload_file_with_vars, remote_download_or_upload
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live
 from utils.server_utils import is_valid_ip
@@ -90,12 +90,12 @@ def install_mysqld_exporter(client):
                 "db_password": db_password,
                 "EXPORTER_PORT": exporter_port,
             }
-            local_path = os.path.join("config", "prometheus", "mysqld_exporter.conf")
+            local_path = os.path.join(CONFIG_DIR, "prometheus", "mysqld_exporter.conf")
             remote_path = INSTALL_DIR + "/mysqld_exporter.conf"
             upload_file_with_vars(client, local_path, remote_path, variables)
             run_command(client, f"chmod 600 {remote_path}")
 
-            local_path = os.path.join("config", "prometheus", "mysqld-exporter.service")
+            local_path = os.path.join(CONFIG_DIR, "prometheus", "mysqld-exporter.service")
             remote_path = f"/etc/systemd/system/{SERVICE_NAME}.service"
             upload_file_with_vars(client, local_path, remote_path, variables)
             run_command(client, f"systemctl daemon-reload && systemctl enable --now {SERVICE_NAME}")

@@ -3,7 +3,7 @@ import re
 
 from colorama import Fore
 
-from utils.file_utils import get_stable_version, upload_file_with_vars, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, get_stable_version, upload_file_with_vars, remote_download_or_upload
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no
@@ -97,7 +97,7 @@ def _install_prometheus(client):
             print_error('创建 Prometheus 数据目录失败：' + data_dir)
             return
         variables = {'PROMETHEUS_INSTALL_PATH': install_path, 'PROMETHEUS_DATA_PATH': data_dir}
-        if upload_file_with_vars(client, os.path.join('config', 'prometheus', 'prometheus.service'),
+        if upload_file_with_vars(client, os.path.join(CONFIG_DIR, 'prometheus', 'prometheus.service'),
                                  '/etc/systemd/system/prometheus.service', variables, force=True) is False:
             print_error('Prometheus 服务文件上传失败')
             return

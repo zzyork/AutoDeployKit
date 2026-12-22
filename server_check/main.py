@@ -44,6 +44,7 @@ def inspect_server(ip, client, path, config):
         print_info(f"当前操作的服务器：[{ip}]")
         alerts = []
         normal = []
+        completed = 0
         try:
             hostname, _, status = run_command(client, 'hostname')
             if status or not hostname.strip():
@@ -65,15 +66,19 @@ def inspect_server(ip, client, path, config):
                     pass
                 checks = config.get('checks', DEFAULT_CONFIG['checks'])
                 if not checks:
-                    alerts.append(SKIPPED + '未配置检查项')
+                    alerts.append(FAILED + '未配置检查项')
                 for check in checks:
                     handler = CHECK_HANDLERS.get(check)
                     if not handler:
-                        alerts.append(f'{SKIPPED}未知巡检项 {check}')
+                        alerts.append(f'{FAILED}跳过未知巡检项 {check}')
                         continue
                     try:
                         before = len(alerts)
-                        handler(client, body, config, alerts)
+                        result = handler(client, body, config, alerts)
+                        if result is False:
+                            alerts.append(f'{FAILED}{check}')
+                        if not any(item.startswith((FAILED, SKIPPED)) for item in alerts[before:]):
+                            completed += 1
                         if len(alerts) == before:
                             normal.append(check)
                     except Exception as exc:
@@ -100,9 +105,16 @@ def inspect_server(ip, client, path, config):
                     os.rename(report, filename)
                 else:
                     os.link(report, filename)
-            print_info(f"[{ip}] 巡检完成，报告已生成：{filename}")
+            errors = [item for item in alerts if item.startswith(FAILED)]
+            state = '成功'
+            if errors:
+                print_error(f"[{ip}] " + "；".join(errors))
+                state = '部分完成' if completed else '失败'
+            print_info(f"[{ip}] 巡检{state}，报告已生成：{filename}")
+            return state
         except OSError as exc:
             print_error(f"[{ip}] 写入巡检报告失败：{exc}")
+            return "失败"
 
 
 def choose_report_path(default_path):
@@ -138,19 +150,28 @@ def choose_report_path(default_path):
     return default_path
 
 
-def run(clients):
-    default_path = "server_check/reporters"
-    path = choose_report_path(default_path)
-    config = load_config()
-    print_info("报告将保存到: " + path + "\n")
+def run(clients, *, connection_failures=0):
+    counts = {"成功": 0, "失败": connection_failures, "部分完成": 0}
+    try:
+        config = load_config()
+        workers = os.getenv("MAX_WORKERS", str(min(len(clients), 5) or 1))
+        if not workers.isdecimal() or int(workers) < 1:
+            raise ValueError("MAX_WORKERS 必须为正整数")
+    except ValueError as exc:
+        print_error(f"巡检配置错误：{exc}")
+        counts["失败"] += len(clients)
+        clients = []
 
-    max_workers = int(os.getenv("MAX_WORKERS", str(min(len(clients), 5) or 1)))
-
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        future_to_ip = {executor.submit(inspect_server, ip, client, path, config): ip for ip, client in clients}
-        for future in as_completed(future_to_ip):
-            ip = future_to_ip[future]
-            try:
-                future.result()
-            except Exception as exc:
-                print_error(f"[{ip}] 执行失败：{exc}")
+    if clients:
+        path = choose_report_path("server_check/reporters")
+        print_info("报告将保存到: " + path + "\n")
+        with ThreadPoolExecutor(max_workers=int(workers)) as executor:
+            futures = {executor.submit(inspect_server, ip, client, path, config): ip for ip, client in clients}
+            for future in as_completed(futures):
+                try:
+                    counts[future.result()] += 1
+                except Exception as exc:
+                    print_error(f"[{futures[future]}] 执行失败：{exc}")
+                    counts["失败"] += 1
+    print_info("巡检汇总：" + "，".join(f"{state} {count} 台" for state, count in counts.items()))
+    return bool(counts["成功"]) and not (counts["失败"] or counts["部分完成"])

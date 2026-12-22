@@ -76,7 +76,13 @@ def print_warning(msg, *, log_output=True):
     if log_output:
         log(f"WARNING: {msg}")
 
+def error_count():
+    # 旧菜单操作可能仅调用 print_error 后返回 None。
+    return getattr(_output_state, 'errors', 0)
+
+
 def print_error(msg, *, log_output=True):
+    _output_state.errors = error_count() + 1
     formatted_msg = f"\n❌ {Fore.RED}{Style.BRIGHT}{msg}{Style.RESET_ALL}"
     _write_console(formatted_msg)
     if log_output:

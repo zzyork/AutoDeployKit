@@ -33,7 +33,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = [
+include = ["/*/*.py", "/server_check/config.json"]
+only-include = [
     "cloud_ops",
     "middleware_ops",
     "monitor_ops",
@@ -45,6 +46,28 @@ packages = [
 
 [tool.hatch.build.targets.wheel.force-include]
 "cli.py" = "cli.py"
+"config/docker/daemon.json" = "config/docker/daemon.json"
+"config/docker/docker.service" = "config/docker/docker.service"
+"config/docker/docker.socket" = "config/docker/docker.socket"
+"config/linux/.vimrc" = "config/linux/.vimrc"
+"config/linux/sysctl.conf" = "config/linux/sysctl.conf"
+"config/linux/temp.repo" = "config/linux/temp.repo"
+"config/minio/minio.conf" = "config/minio/minio.conf"
+"config/minio/minio.service" = "config/minio/minio.service"
+"config/mysql/my.cnf" = "config/mysql/my.cnf"
+"config/mysql/mysqld.service" = "config/mysql/mysqld.service"
+"config/nginx/nginx.conf" = "config/nginx/nginx.conf"
+"config/nginx/nginx.service" = "config/nginx/nginx.service"
+"config/prometheus/mysqld-exporter.service" = "config/prometheus/mysqld-exporter.service"
+"config/prometheus/mysqld_exporter.conf" = "config/prometheus/mysqld_exporter.conf"
+"config/prometheus/node-exporter.service" = "config/prometheus/node-exporter.service"
+"config/prometheus/prometheus.service" = "config/prometheus/prometheus.service"
+"config/prometheus/prometheus.yml" = "config/prometheus/prometheus.yml"
+"config/prometheus/redis-exporter.service" = "config/prometheus/redis-exporter.service"
+"config/redis/redis.service" = "config/redis/redis.service"
+"config/supervisor/program.ini" = "config/supervisor/program.ini"
+"config/supervisor/supervisord.conf" = "config/supervisor/supervisord.conf"
+"config/supervisor/supervisord.service" = "config/supervisor/supervisord.service"
 
 [tool.ruff]
 # Public Python standards enforced here:

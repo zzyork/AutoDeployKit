@@ -2,7 +2,7 @@ import os
 import re
 from colorama import Fore
 from getpass import getpass
-from utils.file_utils import upload_file_with_vars, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, upload_file_with_vars, remote_download_or_upload
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no, menu_choice
@@ -92,7 +92,7 @@ def _install_minio(client):
 
         if confirm_yes_no("是否自动配置minio.conf配置？"):
             print_info("正在配置minio.conf文件...")
-            local_path = os.path.join("config", "minio", "minio.conf")
+            local_path = os.path.join(CONFIG_DIR, "minio", "minio.conf")
             remote_path = install_path + "/minio.conf"
             minio_username = input(Fore.MAGENTA + f"请输入Minio用户名: ").strip()
             minio_password = getpass(Fore.MAGENTA + f"请输入Minio密码: ").strip()
@@ -104,7 +104,7 @@ def _install_minio(client):
             print_success("minio.conf文件配置完成\n")
 
         if confirm_yes_no("是否配置systemd守护进程？"):
-            local_path = os.path.join("config", "minio", "minio.service")
+            local_path = os.path.join(CONFIG_DIR, "minio", "minio.service")
             remote_path = "/etc/systemd/system/minio.service"
             variables = {'MINIO_INSTALL_PATH': install_path}
             if upload_file_with_vars(client, local_path, remote_path, variables, force=True) is False:

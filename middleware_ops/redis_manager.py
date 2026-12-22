@@ -7,7 +7,7 @@ import tempfile
 import typer
 
 from colorama import Fore
-from utils.file_utils import download_file, upload_file, upload_file_with_vars, get_stable_version, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, download_file, upload_file, upload_file_with_vars, get_stable_version, remote_download_or_upload
 from utils.output import print_info, print_error, print_success, print_warning
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no, menu_choice
@@ -201,10 +201,10 @@ def install_redis(client, version=None):
 
             _, config_chown_error, config_chown_status = run_command(client, "chown redis:redis " + shlex.quote(config_path))
             if config_chown_status != 0:
-                print_warning("redis.conf属主调整失败: " + (config_chown_error or config_path))
+                print_error("redis.conf属主调整失败: " + (config_chown_error or config_path))
             _, config_mode_error, config_mode_status = run_command(client, "chmod 600 " + shlex.quote(config_path))
             if config_mode_status != 0:
-                print_warning("redis.conf权限调整失败: " + (config_mode_error or config_path))
+                print_error("redis.conf权限调整失败: " + (config_mode_error or config_path))
             print_success("✓ redis.conf配置完成: " + config_path + "\n")
 
             current_version = _installed_version(client)
@@ -213,7 +213,7 @@ def install_redis(client, version=None):
                 return None
             print_info("安装完成！当前redis版本：" + current_version)
             if confirm_yes_no("\n是否配置systemd守护进程？", default=False):
-                local_path = os.path.join("config", "redis", "redis.service")
+                local_path = os.path.join(CONFIG_DIR, "redis", "redis.service")
                 remote_path = "/etc/systemd/system/redis.service"
                 password_env_path = config_dir + "/redis-password.env"
                 password_tmp_path = None

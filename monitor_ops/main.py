@@ -13,4 +13,4 @@ operations = {
 }
 
 def run(clients):
-    run_menu("监控管理", operations, clients)
+    return run_menu("监控管理", operations, clients)

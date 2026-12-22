@@ -4,9 +4,10 @@ from typing import Optional
 
 from colorama import Fore, Style
 
-from utils.output import print_error, print_info, print_warning
+from utils.output import error_count, print_error, print_info, print_warning
 
-def run_menu(title: str, operations: dict, clients: Optional[list] = None):
+def run_menu(title: str, operations: dict, clients: Optional[list] = None) -> bool:
+    success = True
 
     while True:
         print(Style.BRIGHT + Fore.BLUE + f"\n========== {title}菜单 ==========")
@@ -33,20 +34,29 @@ def run_menu(title: str, operations: dict, clients: Optional[list] = None):
         except (TypeError, ValueError):
             params = {}
 
-        # 无主机操作与显式接收主机列表的操作均执行一次，复用同一异常处理。
-        if clients is None or (len(params) == 1 and "clients" in params):
-            try:
-                if clients is None:
-                    func()
-                else:
-                    func(clients)
-            except Exception as e:
-                print_error(f"执行失败：{e}")
-            continue
+        grouped = len(params) == 1 and "clients" in params
+        if clients is None:
+            targets = [(None, ())]
+        elif grouped:
+            targets = [(None, (clients,))]
+        else:
+            targets = [(host, (client,)) for host, client in clients]
 
-        for hostname, client in clients:
-            print_info(f"当前操作的服务器：[{hostname}]")
+        failed = 0
+        for host, args in targets:
+            if host:
+                print_info(f"当前操作的服务器：[{host}]")
+            before = error_count()
             try:
-                func(client)
-            except Exception as e:
-                print_error(f"[{hostname}] 执行失败：{e}")
+                result = func(*args)
+            except Exception as exc:
+                prefix = f"[{host}] " if host else ""
+                print_error(f"{prefix}执行失败：{exc}")
+                result = False
+            if result is False or error_count() != before:
+                failed += 1
+        if failed:
+            success = False
+        if clients is not None and not grouped:
+            print_info(f"本次操作成功 {len(targets) - failed} 台，失败 {failed} 台")
+    return success

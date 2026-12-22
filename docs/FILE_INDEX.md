@@ -23,7 +23,7 @@
 | `server_ops/` | Python 模块 | 服务器初始化、系统配置和 OpenSSL 管理 |
 | `software_ops/` | Python 模块 | Docker、Minio、Supervisor、JDK 管理 |
 | `utils/` | Python 支撑模块 | SSH、文件传输、菜单、输出、发行版和软件检测 |
-| `config/` | 配置模板 | Linux、Docker、MySQL、Nginx、Prometheus 等服务模板 |
+| `config/` | 配置模板 | 随 Wheel 分发的 Linux、Docker、MySQL、Nginx、Prometheus 等服务模板 |
 | `scripts/` | 运维脚本 | 离线巡检、漏洞检查和 pip 引导 |
 | `docs/` | 项目文档 | 文件索引、系统设计和专项流程 |
 | `docs/workflows/` | Agent 流程文档 | 服务器初始化的前置检查、变更确认、分步执行和验收 |
@@ -35,8 +35,8 @@
 | `AGENTS.md` | 源码仓库维护、Agent 操作、本地与远程操作判定、SSH 隧道例外及远程权限约束 |
 | `docs/FILE_INDEX.md` | 本清单；目录、文件、功能、模块和入口的权威导航 |
 | `.gitignore` | 忽略缓存、环境、凭据、运行时报告和构建产物 |
-| `cli.py` | CLI 主入口；根帮助列出模块，各模块支持 `-h`/`--help`，云服务配置说明仅在云服务帮助显示，详见“入口索引” |
-| `pyproject.toml` | 项目元数据、Python 3.15+ 基线、云服务可选依赖和 Python 工具配置 |
+| `cli.py` | CLI 主入口；根帮助列出模块，主机选择保序去重并检测连接冲突，批量失败返回非零退出码，各模块支持 `-h`/`--help`，云服务配置说明仅在云服务帮助显示，详见“入口索引” |
+| `pyproject.toml` | 项目元数据、Python 3.15+ 基线、云服务可选依赖、Wheel 模板与巡检配置清单、Python 工具配置 |
 | `README.md`、`README.en.md` | 中文和英文公开使用说明 |
 | `hosts.example` | CLI 九项主机字段示例；标明地址、用户、端口和认证必填，不含真实资产 |
 | `LICENSE` | 木兰宽松许可证，第 2 版 |
@@ -51,7 +51,7 @@
 | `middleware_ops/main.py:run` | `middleware_ops` | 中间件管理菜单 |
 | `software_ops/main.py:run` | `software_ops` | 软件管理菜单 |
 | `monitor_ops/main.py:run` | `monitor_ops` | 监控管理菜单 |
-| `server_check/main.py:run` | `server_check` | 并发执行 CLI 巡检并写入报告 |
+| `server_check/main.py:run` | `server_check` | 并发巡检、写入报告并汇总成功、失败和部分完成主机 |
 | `scripts/server_check_offline.sh` | Shell 直接调用 | 离线巡检辅助脚本 |
 | `scripts/check_nginx_cve_2026_42945.py:main` | Python 直接调用 | Nginx CVE 检查 |
 | `scripts/generate_nginx_vulnerability_report.py:main` | Python 直接调用 | 生成 Nginx 漏洞报告 |
@@ -61,7 +61,7 @@
 | 功能 | 首选模块/文件 | 当前状态 |
 | --- | --- | --- |
 | 公网 DNS 解析记录管理 | `cloud_ops/main.py`、`cloud_ops/dns_manager.py`、`cloud_ops/dns_providers.py` | CLI 已接入；通过三家官方 SDK 查询公网域名和记录，新增、修改值与 TTL/MX 优先级、删除；写入预览确认、写前复查、系统记录保护、错误脱敏；华为云按完整记录集操作，真实账号尚未联调 |
-| 主机清单解析和 SSH 连接 | `cli.py`、`utils/ssh_utils.py` | CLI 已接入；校验地址、用户、端口和至少一种认证；保留 `hostname`、`lan_ip`、`remark` 登记信息；VIP 优先连接行为不变 |
+| 主机清单解析和 SSH 连接 | `cli.py`、`utils/ssh_utils.py` | CLI 已接入；按组或地址匹配并去重，冲突中止；校验地址、用户、端口和至少一种认证；保留 `hostname`、`lan_ip`、`remark` 登记信息；VIP 优先连接行为不变 |
 | 服务器初始化专项流程 | `docs/workflows/server-init.md`、`AGENTS.md` | Agent 按任务触发读取；各项修改强制调用内部业务功能，明确菜单/函数映射与当前能力缺口，禁止手工命令兜底；覆盖版本检查、保留现有软件源直接升级、工具、安全与调优、可选磁盘/时间/Vim；不等于一键执行入口，不改变现有模块行为 |
 | 主机名设置 | `server_ops/hostname_ops.py` | CLI 菜单已接入 |
 | 软件包和 DNF 仓库管理 | `server_ops/pkg_ops.py` | CLI 菜单已接入 |
@@ -107,7 +107,7 @@
 | `server_ops/pkg_ops.py` | 基础依赖、软件包和 DNF 仓库操作 | `manage_packages`、`manage_dnf_repos`、`list_dnf_repos`、`add_dnf_repo`、`modify_dnf_repo_url`、`delete_dnf_repo` |
 | `server_ops/firewall_ops.py` | firewalld 规则和 SELinux 操作 | `manage_firewall_selinux`、`manage_firewalld`、`list_rules`、`add_rules`、`delete_rules` |
 | `server_ops/kernel_optimize_ops.py` | limits、sysctl 检查和调优 | `check_and_optimize_limits`、`check_and_optimize_sysctl`、`kernel_optimize` |
-| `server_ops/disk_partition_ops.py` | 分区、LVM、挂载、磁盘占用和状态检查 | `check_disk_status`、`list_unmounted_disks`、`create_lvm_and_mount`、`manage_disk_partition` |
+| `server_ops/disk_partition_ops.py` | 分区、LVM、挂载点安全预检、磁盘占用和状态检查 | `check_disk_status`、`list_unmounted_disks`、`create_lvm_and_mount`、`manage_disk_partition` |
 | `server_ops/system_optimize_ops.py` | NTP、vimrc、SELinux 优化 | `configure_ntpdate`、`optimize_vimrc`、`disable_selinux`、`manage_system_optimize` |
 | `server_ops/openssl_upgrade.py` | OpenSSL 1.1/3 升级和运行库修复 | `upgrade_openssl_1_1_1`、`upgrade_openssl_v3`、`fix_libssl_so3`、`manage_ssl` |
 | `server_ops/__init__.py` | 包标识 | 无公开入口 |
@@ -150,12 +150,12 @@
 
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
-| `server_check/main.py` | 执行 CLI 巡检、汇总采集失败与风险、并发生成独立 Markdown 报告 | `CHECK_HANDLERS`、`inspect_server`、`choose_report_path`、`run` |
-| `server_check/common.py` | 默认巡检配置、配置合并和检查状态判定 | `DEFAULT_CONFIG`、`load_config`、`valid_service_state` |
+| `server_check/main.py` | 执行 CLI 巡检、汇总主机结果、采集失败与风险、并发生成独立 Markdown 报告 | `CHECK_HANDLERS`、`inspect_server`、`choose_report_path`、`run` |
+| `server_check/common.py` | 内置及外部巡检配置加载、缺失回退、值校验和检查状态判定 | `DEFAULT_CONFIG`、`load_config`、`valid_service_state` |
 | `server_check/server_info.py` | 主机基础信息 | `server_info` |
 | `server_check/server_resources.py` | CPU、内存、磁盘、Swap 资源 | `system_resources` |
 | `server_check/security.py` | 安全配置检查 | `security_info` |
-| `server_check/services.py` | systemd 服务状态 | `service_status` |
+| `server_check/services.py` | systemd 服务状态及候选名称校验 | `service_status` |
 | `server_check/network.py` | 网络和监听端口 | `network_info` |
 | `server_check/docker.py` | Docker 状态和容器信息 | `docker_status` |
 | `server_check/supervisor.py` | Supervisor 状态 | `supervisor_status` |
@@ -169,13 +169,13 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `utils/ssh_utils.py` | SSH 连接管理、跳板机和限时命令执行，支持标准输入及分流读取 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live` |
-| `utils/file_utils.py` | 下载、上传、模板按需强制部署、校验、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `download_file`、`upload_file`、`upload_file_with_vars`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
+| `utils/file_utils.py` | 内置模板定位、下载、上传、模板按需强制部署、校验、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `CONFIG_DIR`、`download_file`、`upload_file`、`upload_file_with_vars`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
 | `utils/linux_distro.py` | 解析 `/etc/os-release`，按发行版和版本映射 RPM 系列；Anolis OS/OpenCloudOS 7/8 对应 EL7/8，Alibaba Cloud Linux 2/3 对应 EL7/8，不依赖 ID_LIKE 放行 | `_parse_os_release`、`get_linux_distribution` |
 | `utils/software_check.py` | 检查软件是否安装、进程是否运行 | `check_software_started` |
 | `utils/server_utils.py` | IP 地址校验 | `is_valid_ip` |
-| `utils/menu_runner.py` | 共享菜单循环、操作分发及异常处理；支持无主机无参调用、逐主机调用和整组调用，`clients=None` 表示无主机操作 | `run_menu` |
+| `utils/menu_runner.py` | 共享菜单循环、操作分发及批量失败汇总；支持无主机无参调用、逐主机调用和整组调用，`clients=None` 表示无主机操作 | `run_menu` |
 | `utils/choice.py` | 是/否确认和菜单选择 | `confirm_yes_no`、`menu_choice` |
-| `utils/output.py` | CLI 输出缓冲、日志和状态输出；信息、成功、警告、错误函数支持通过 `log_output=False` 仅输出终端，默认仍写日志 | `buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
+| `utils/output.py` | CLI 输出缓冲、日志、线程内错误计数和状态输出；信息、成功、警告、错误函数支持通过 `log_output=False` 仅输出终端，默认仍写日志 | `error_count`、`buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
 | `utils/__init__.py` | 包标识 | 无公开入口 |
 
 ## 配置、部署和文档文件
@@ -191,7 +191,7 @@
 | `config/prometheus/` | Prometheus、node、MySQL、Redis exporter 配置和 service 模板 |
 | `config/redis/` | Redis systemd service 模板 |
 | `config/supervisor/` | Supervisor 配置、service 和程序 ini 模板 |
-| `docs/SYSTEM_DESIGN.md` | 系统架构、防火墙批量添加、分层 CLI 帮助、Python 基线、云服务凭据与 DNS 数据流、共享输出及验证边界 |
+| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 主机选择与批量结果、防火墙、云 DNS、共享输出、资源打包、巡检汇总、挂载预检及验证边界 |
 | `docs/workflows/server-init.md` | 独立服务器初始化流程；必要项、可选项、重复执行与验收要求，说明现有模块复用边界 |
 | `README.md` | 中文项目介绍、功能、环境、安装和使用说明 |
 | `README.en.md` | 英文项目说明 |

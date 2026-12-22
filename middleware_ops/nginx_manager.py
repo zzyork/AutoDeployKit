@@ -6,7 +6,7 @@ import datetime
 import shlex
 import posixpath
 from colorama import Fore
-from utils.file_utils import upload_file_with_vars, get_stable_version, get_eol_date, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, upload_file_with_vars, get_stable_version, get_eol_date, remote_download_or_upload
 from utils.output import print_info, print_error, print_success, print_warning
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no, menu_choice
@@ -180,12 +180,12 @@ def install_nginx(client, version=None):
             current_version = current_version.strip() if current_version else ""
             print_info("安装完成！当前nginx版本：" + current_version)
             if confirm_yes_no("是否自动调整nginx.conf文件？", default=False):
-                local_path = os.path.join("config", "nginx", "nginx.conf")
+                local_path = os.path.join(CONFIG_DIR, "nginx", "nginx.conf")
                 remote_path = posixpath.join(str(install_path).strip().replace('\\', '/'), "conf", "nginx.conf")
                 upload_file_with_vars(client, local_path, remote_path, {'NGINX_INSTALL_PATH': install_path, 'NGINX_LOG_DIR': log_dir})
                 print_success("✓ nginx.conf配置完成\n")
             if confirm_yes_no("\n是否配置systemd守护进程？", default=False):
-                local_path = os.path.join("config", "nginx", "nginx.service")
+                local_path = os.path.join(CONFIG_DIR, "nginx", "nginx.service")
                 remote_path = "/etc/systemd/system/nginx.service"
                 upload_file_with_vars(client, local_path, remote_path, {'install_path': install_path})
                 
@@ -298,9 +298,9 @@ def upgrade_nginx(client, version=None):
             print_error("更新/usr/bin/nginx软链接失败")
             return None
 
-        if os.path.exists(os.path.join("config", "nginx", "nginx.service")):
+        if os.path.exists(os.path.join(CONFIG_DIR, "nginx", "nginx.service")):
             print_info("更新systemd服务文件以指向新安装目录...")
-            local_service_path = os.path.join("config", "nginx", "nginx.service")
+            local_service_path = os.path.join(CONFIG_DIR, "nginx", "nginx.service")
             remote_service_path = "/etc/systemd/system/nginx.service"
             upload_file_with_vars(client, local_service_path, remote_service_path, {'install_path': install_path})
             _, reload_status = run_command_live(client, 'systemctl daemon-reload')

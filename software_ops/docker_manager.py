@@ -1,6 +1,6 @@
 import json
 import os
-from utils.file_utils import download_file, upload_file, get_stable_version, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, download_file, upload_file, get_stable_version, remote_download_or_upload
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no, menu_choice
@@ -31,7 +31,7 @@ def install_docker(client):
                 return None
 
         if confirm_yes_no("是否自动配置 daemon.json 配置文件？", default=False):
-            local_path = os.path.join("config", "docker", "daemon.json")
+            local_path = os.path.join(CONFIG_DIR, "docker", "daemon.json")
             try:
                 with open(local_path, encoding="utf-8") as config_file:
                     if not isinstance(json.load(config_file), dict):
@@ -47,10 +47,10 @@ def install_docker(client):
             upload_file(client, local_path, remote_path)
 
         if confirm_yes_no("是否配置systemd守护进程？", default=False):
-            local_path = os.path.join("config", "docker", "docker.service")
+            local_path = os.path.join(CONFIG_DIR, "docker", "docker.service")
             remote_path = "/etc/systemd/system/docker.service"
             upload_file(client, local_path, remote_path)
-            local_path = os.path.join("config", "docker", "docker.socket")
+            local_path = os.path.join(CONFIG_DIR, "docker", "docker.socket")
             remote_path = "/etc/systemd/system/docker.socket"
             upload_file(client, local_path, remote_path)
             _, _, cmd_status = run_command(client, "systemctl daemon-reload")

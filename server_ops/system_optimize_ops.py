@@ -1,7 +1,7 @@
 import os
 from utils.ssh_utils import run_command, run_command_live
 from utils.output import print_info, print_success, print_warning, print_error
-from utils.file_utils import upload_file, get_local_md5, get_remote_md5
+from utils.file_utils import CONFIG_DIR, upload_file, get_local_md5, get_remote_md5
 from utils.choice import confirm_yes_no
 from utils.menu_runner import run_menu
 
@@ -17,7 +17,7 @@ def configure_ntpdate(client):
         if status == 0 or ("adjust time" in out) or ("step time" in out):
             print_success(f"时间同步成功，使用 ntpdate 服务器 {ntp_server}")
         else:
-            print_warning(f"ntpdate 同步失败，输出：{(out).strip()}")
+            print_error(f"ntpdate 同步失败，输出：{(out).strip()}")
 
         cron_line = f"0 3 * * * /usr/sbin/ntpdate {ntp_server} >/dev/null 2>&1"
         tmp_cron = "/tmp/crontab.tmp"
@@ -30,7 +30,7 @@ def configure_ntpdate(client):
             if status == 0:
                 print_success("已添加每日凌晨3点 ntpdate 同步任务")
             else:
-                print_warning(f"添加 ntpdate 定时任务失败，命令输出: {(out + ' ' + err).strip()}")
+                print_error(f"添加 ntpdate 定时任务失败，命令输出: {(out + ' ' + err).strip()}")
         else:
             print_info("ntpdate 定时同步任务已存在")
         return
@@ -49,7 +49,7 @@ def configure_ntpdate(client):
             if status == 0 or ("adjust time" in out) or ("step time" in out):
                 print_success(f"时间同步成功，使用 ntpdate 服务器 {ntp_server}")
             else:
-                print_warning(f"ntpdate 同步失败，输出：{(out + err).strip()}")
+                print_error(f"ntpdate 同步失败，输出：{(out + err).strip()}")
 
             cron_line = f"0 3 * * * /usr/sbin/ntpdate {ntp_server} >/dev/null 2>&1"
             tmp_cron = "/tmp/crontab.tmp"
@@ -62,7 +62,7 @@ def configure_ntpdate(client):
                 if status == 0:
                     print_success("已添加每日凌晨3点 ntpdate 同步任务")
                 else:
-                    print_warning(f"添加 ntpdate 定时任务失败，命令输出: {(out + ' ' + err).strip()}")
+                    print_error(f"添加 ntpdate 定时任务失败，命令输出: {(out + ' ' + err).strip()}")
             else:
                 print_info("ntpdate 定时同步任务已存在")
             return
@@ -112,7 +112,7 @@ def optimize_vimrc(client):
     # 明确远程绝对路径，假设用 root 用户
     remote_vimrc_path = "/root/.vimrc"
 
-    local_vimrc_path = os.path.join("config", "linux", ".vimrc")
+    local_vimrc_path = os.path.join(CONFIG_DIR, "linux", ".vimrc")
     if not os.path.exists(local_vimrc_path):
         print_error(f"本地 .vimrc 文件不存在，请检查 {local_vimrc_path}")
         return
@@ -136,7 +136,7 @@ def disable_selinux(client):
     selinux_status = output.strip().lower()
 
     if err or selinux_status not in ["enforcing", "permissive", "disabled"]:
-        print_warning("无法确定 SELinux 状态，跳过处理")
+        print_error("无法确定 SELinux 状态，跳过处理")
         return
 
     print_info(f"当前 SELinux 状态：{selinux_status}")
@@ -164,4 +164,4 @@ operations = {
 }
 
 def manage_system_optimize(clients):
-    run_menu("服务器初始化", operations, clients)
+    return run_menu("服务器初始化", operations, clients)

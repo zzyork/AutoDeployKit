@@ -9,7 +9,7 @@ from .dns_providers import ENV_FILE
 operations = {"1": ("公网 DNS 解析记录管理", manage_dns)}
 
 
-def run() -> None:
+def run() -> bool:
     from dotenv import load_dotenv
 
     try:
@@ -19,5 +19,5 @@ def run() -> None:
         pass
     except (OSError, UnicodeError):
         print_error("无法读取项目根目录的 .env，请检查文件权限及 UTF-8 编码。")
-        return
-    run_menu("云服务管理", operations)
+        return False
+    return run_menu("云服务管理", operations)

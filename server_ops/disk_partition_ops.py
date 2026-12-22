@@ -1,3 +1,4 @@
+import posixpath
 import re
 import shlex
 
@@ -21,11 +22,11 @@ def check_disk_status(client):
         if status == 0:
             print(output or "无数据")
         else:
-            print_warning(f"获取失败：{error or output or f'退出码 {status}'}")
+            print_error(f"获取失败：{error or output or f'退出码 {status}'}")
 
     output, error, status = run_command(client, "lsblk -dn -o NAME,TYPE")
     if status != 0:
-        print_warning(f"无法获取磁盘列表：{error or output or f'退出码 {status}'}")
+        print_error(f"无法获取磁盘列表：{error or output or f'退出码 {status}'}")
         return
     disks = [row[0] for line in output.splitlines() if len(row := line.split()) == 2
              and row[1] == "disk" and re.fullmatch(r"[A-Za-z0-9_.-]+", row[0])]
@@ -41,7 +42,7 @@ def check_disk_status(client):
         return
     output, error, status = run_command(client, "command -v smartctl")
     if status not in (0, 1):
-        print_warning(f"无法检测 smartctl，跳过 SMART：{error or output or f'退出码 {status}'}")
+        print_error(f"无法检测 smartctl，跳过 SMART：{error or output or f'退出码 {status}'}")
         return
     if status == 1:
         print_warning("当前服务器缺少 smartctl，需要安装 smartmontools")
@@ -50,7 +51,7 @@ def check_disk_status(client):
             if status == 0:
                 break
             if status != 1:
-                print_warning(f"无法检测 {manager}，跳过 SMART：{error or output or f'退出码 {status}'}")
+                print_error(f"无法检测 {manager}，跳过 SMART：{error or output or f'退出码 {status}'}")
                 return
         else:
             print_warning("未找到 dnf 或 yum，无法安装 smartmontools，跳过 SMART")
@@ -62,11 +63,11 @@ def check_disk_status(client):
             return
         _, status = run_command_live(client, command)
         if status != 0:
-            print_warning(f"安装 smartmontools 失败，退出码 {status}，跳过 SMART")
+            print_error(f"安装 smartmontools 失败，退出码 {status}，跳过 SMART")
             return
         output, error, status = run_command(client, "command -v smartctl")
         if status != 0:
-            print_warning(f"安装后仍无法找到 smartctl，跳过 SMART：{error or output or f'退出码 {status}'}")
+            print_error(f"安装后仍无法找到 smartctl，跳过 SMART：{error or output or f'退出码 {status}'}")
             return
     print_info("SMART 健康信息（虚拟磁盘或 RAID 控制器可能不支持透传）")
     for disk in disks:
@@ -79,7 +80,7 @@ def check_disk_status(client):
             continue
         # smartctl 位 0/1 表示参数或设备访问失败；健康异常位不能作为“不支持”跳过。
         if status & 3:
-            print_warning(f"无法确认设备的 SMART 支持情况，跳过健康检查（退出码 {status}）：{error or output}")
+            print_error(f"无法确认设备的 SMART 支持情况，跳过健康检查（退出码 {status}）：{error or output}")
             continue
         output, error, status = run_command(client, f"smartctl -H {device}")
         if output:
@@ -87,7 +88,7 @@ def check_disk_status(client):
         if error:
             print_warning(error)
         if status:
-            print_warning(f"SMART 检查未完全成功，退出码 {status}；请结合输出判断健康异常、权限不足或设备不支持")
+            print_error(f"SMART 检查未完全成功，退出码 {status}；请结合输出判断健康异常、权限不足或设备不支持")
 
 
 def get_partition_path(disk, partition_number=1):
@@ -98,13 +99,19 @@ def get_partition_path(disk, partition_number=1):
 
 
 def validate_mount_point(mount_point):
-    return bool(re.fullmatch(r"(?:/[\w.-]+)+", mount_point) and
-                not {".", ".."}.intersection(mount_point.split("/")))
+    if not isinstance(mount_point, str) or not re.fullmatch(r"(?:/[\w.-]+)+", mount_point):
+        return False
+    parts = mount_point.split('/')[1:]
+    protected = {"bin", "boot", "dev", "etc", "home", "lib", "lib32", "lib64", "proc", "root",
+                 "run", "sbin", "sys", "tmp", "usr", "var", "lost+found"}
+    return (parts[0] not in protected and mount_point not in {"/opt", "/srv", "/mnt", "/media"}
+            and not {".", ".."}.intersection(parts)
+            and len(mount_point.encode()) < 4096 and all(len(part.encode()) <= 255 for part in parts))
 
 
 def _probe(client, command):
     out, err, status = run_command(client, command)
-    if status != 0 or err or not isinstance(out, str):
+    if status != 0 or err != "" or not isinstance(out, str):
         raise ValueError(f"无法确认状态: {command}")
     return out.strip()
 
@@ -151,20 +158,33 @@ def _check_mount(client, path):
     if not validate_mount_point(path) or _probe(client, f"realpath -m {path}") != path:
         raise ValueError("挂载路径无效或包含符号链接")
     mounts = _probe(client, "findmnt -rn -o TARGET").splitlines()
-    if '/' not in mounts or path in mounts:
+    if '/' not in mounts or any(not target.startswith('/') for target in mounts):
+        raise ValueError("无法确认现有挂载状态")
+    if any(target == path or target.startswith(path + '/') for target in mounts):
         raise ValueError("挂载点已使用")
     for line in _probe(client, "cat /etc/fstab").splitlines():
         fields = line.partition("#")[0].split()
-        if fields and (len(fields) < 4 or fields[1] == path or fields[0] in (
+        if not fields:
+            continue
+        if (not 4 <= len(fields) <= 6 or any(not value.isdecimal() for value in fields[4:])
+                or (not fields[1].startswith('/') and fields[1] not in ('none', 'swap'))):
+            raise ValueError("无法解析 fstab")
+        target = posixpath.normpath('/' + fields[1].lstrip('/'))
+        if (target == path or target.startswith(path + '/') or fields[0] in (
                 f"/dev/{VG_NAME}/{LV_NAME}", f"/dev/mapper/{VG_NAME}-{LV_NAME}")):
             raise ValueError("挂载点已在 fstab 中登记")
     parent = path.rpartition('/')[0] or '/'
     _probe(client, f"test -d {parent}")
     _probe(client, f"test -w {parent}")
+    _probe(client, f"test -x {parent}")
     out, err, status = run_command(client, f"test -e {path}")
-    if status not in (0, 1) or err or out:
+    if status not in (0, 1) or err != "" or out != "":
         raise ValueError("无法检测挂载目录")
-    if status == 0:
+    if status == 1:
+        name = posixpath.basename(path)
+        if _probe(client, f"find {parent} -mindepth 1 -maxdepth 1 -name {name} -print -quit"):
+            raise ValueError("无法确认挂载目录不存在")
+    else:
         _probe(client, f"test -d {path}")
         if _probe(client, f"find {path} -mindepth 1 -maxdepth 1 -print -quit"):
             raise ValueError("挂载目录非空")
@@ -200,7 +220,8 @@ def create_lvm_and_mount(client, disk):
                 raise ValueError(f"缺少 {tool}")
         if auto:
             _probe(client, "test -w /etc/fstab")
-            _probe(client, "command -v tee")
+            if not _probe(client, "command -v tee"):
+                raise ValueError("缺少 tee")
         print_warning(f"{disk} ({device}) 将清空全部数据，包括无法识别的裸数据")
         print_info("\n".join(commands))
         if auto:
@@ -213,6 +234,8 @@ def create_lvm_and_mount(client, disk):
         if lvm_name_exists(client) or is_disk_in_use(client, disk) or _probe(client, identity) != device:
             raise ValueError("卷组已存在、磁盘占用或设备发生变化")
         for cmd in commands:
+            if cmd.startswith("mount "):
+                _check_mount(client, path)
             _, status = run_command_live(client, cmd)
             if status != 0:
                 raise ValueError(f"执行失败: {cmd}，请检查已完成的步骤")
@@ -223,6 +246,7 @@ def create_lvm_and_mount(client, disk):
         print_success(f"{disk} 已创建 LVM" + (f" 并挂载到 {path}" if path else ""))
     except Exception as exc:
         print_error(f"初始化中止: {exc}")
+        return False
 
 
 def manage_disk_partition(client):
@@ -247,4 +271,4 @@ def manage_disk_partition(client):
         return
 
     disk = unmounted_disks[int(choice) - 1]
-    create_lvm_and_mount(client, disk)
+    return create_lvm_and_mount(client, disk)

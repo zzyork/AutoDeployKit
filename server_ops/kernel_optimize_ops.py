@@ -3,14 +3,14 @@ import time
 import re
 
 from utils.ssh_utils import run_command, run_command_live
-from utils.file_utils import upload_file, get_local_md5, get_remote_md5, compare_file_content
+from utils.file_utils import CONFIG_DIR, upload_file, get_local_md5, get_remote_md5, compare_file_content
 from utils.output import print_info, print_success, print_warning, print_error
 from utils.choice import confirm_yes_no, menu_choice
 from colorama import Fore
 
 LIMITS_FILE = "/etc/security/limits.conf"
 SYSCTL_FILE = "/etc/sysctl.conf"
-DEFAULT_SYSCTL_LOCAL = "config/linux/sysctl.conf"
+DEFAULT_SYSCTL_LOCAL = os.path.join(CONFIG_DIR, "linux", "sysctl.conf")
 LIMIT_RULES = {
     "nofile": [
         "* soft nofile 65535",
@@ -56,7 +56,7 @@ def check_and_optimize_sysctl(client):
     print_info("检查 /etc/sysctl.conf 系统参数配置 ...")
 
     # 读取本地模板
-    local_path = os.path.join("config", "linux", "sysctl.conf")
+    local_path = DEFAULT_SYSCTL_LOCAL
     if not os.path.exists(local_path):
         print_error("默认配置文件不存在：config/linux/sysctl.conf")
         return
@@ -83,7 +83,7 @@ def check_and_optimize_sysctl(client):
     print_info(f"备份原始 sysctl.conf 为 sysctl.conf.bak_{timestamp} ...")
     _, _, status = run_command(client, backup_cmd)
     if status != 0:
-        print_warning("备份失败，可能文件不存在或权限不足")
+        print_error("备份失败，可能文件不存在或权限不足")
 
     # 上传并生效
     upload_file(client, local_path, "/etc/sysctl.conf")

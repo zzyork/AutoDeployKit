@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import uuid
+from pathlib import Path
 from string import Template
 import hashlib
 import difflib
@@ -14,6 +15,9 @@ import requests
 from paramiko import SSHException
 from utils.output import print_error, print_info, print_success, print_warning
 from utils.ssh_utils import run_command, run_command_live
+
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
+
 
 def get_local_md5(filepath):
     """计算本地文件的 MD5 哈希值"""

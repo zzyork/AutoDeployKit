@@ -18,4 +18,4 @@ operations = {
 }
 
 def run(clients):
-    run_menu("中间件管理", operations, clients)
+    return run_menu("中间件管理", operations, clients)

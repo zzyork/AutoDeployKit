@@ -2,7 +2,7 @@ import os
 
 from colorama import Fore
 
-from utils.file_utils import get_stable_version, download_file, upload_file, upload_file_with_vars, remote_download_or_upload
+from utils.file_utils import CONFIG_DIR, get_stable_version, download_file, upload_file, upload_file_with_vars, remote_download_or_upload
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live
 from utils.choice import confirm_yes_no
@@ -102,7 +102,7 @@ def install_node_exporter(client):
                 listen_port = _pick_listen_port(client)
                 configured_systemd = True
                          
-                local_path = os.path.join("config", "prometheus", "node-exporter.service")
+                local_path = os.path.join(CONFIG_DIR, "prometheus", "node-exporter.service")
                 remote_path = f"/etc/systemd/system/{SERVICE_NAME}.service"
                 upload_file_with_vars(client, local_path, remote_path, {"PORT": listen_port})
                 run_command(client, "systemctl daemon-reload")

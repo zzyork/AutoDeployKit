@@ -7,7 +7,7 @@ from pathlib import Path
 from string import Template
 
 from utils.choice import confirm_yes_no, menu_choice
-from utils.file_utils import upload_file, upload_file_with_vars
+from utils.file_utils import CONFIG_DIR, upload_file, upload_file_with_vars
 from utils.output import print_error, print_info, print_success, print_warning
 from utils.software_check import check_software_started
 from utils.ssh_utils import run_command, run_command_live
@@ -54,7 +54,7 @@ def install_supervisor(client):
                 print_error("请输入正确的绝对路径")
 
             run_command_live(client, f"mkdir -p {ini_path}")
-            local_path = os.path.join("config", "supervisor", "supervisord.conf")
+            local_path = os.path.join(CONFIG_DIR, "supervisor", "supervisord.conf")
             remote_path = "/etc/supervisord.conf"
             choice = menu_choice("是否开启web UI管理服务？(y/n): ", valid_choices=['y', 'n'], default='n')
             
@@ -71,7 +71,7 @@ def install_supervisor(client):
                 upload_file_with_vars(client, local_path, remote_path, {'INI_PATH': ini_path})
 
         if confirm_yes_no("是否配置systemd守护进程？", default=False):
-            local_path = os.path.join("config", "supervisor", "supervisord.service")
+            local_path = os.path.join(CONFIG_DIR, "supervisor", "supervisord.service")
             remote_path = "/etc/systemd/system/supervisord.service"
             upload_file(client, local_path, remote_path)
             _, _, cmd_status = run_command(client, "systemctl daemon-reload")
@@ -190,7 +190,7 @@ def configure_ini(client, replace=False):
         'PROGRAM_USER': program_user,
         'PROGRAM_LOGFILE': logfile,
     }
-    local_path = Path("config/supervisor/program.ini")
+    local_path = Path(CONFIG_DIR, "supervisor", "program.ini")
     with local_path.open(encoding="utf-8") as template_file:
         config = Template(template_file.read()).substitute(variables)
     print_info(f"拟{'替换' if replace else '创建'} {ini_path}，完整配置如下：\n{config}")

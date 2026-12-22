@@ -277,4 +277,4 @@ operations = {
 }
 
 def manage_firewall_selinux(clients):
-    run_menu("防火墙管理", operations, clients)
+    return run_menu("防火墙管理", operations, clients)

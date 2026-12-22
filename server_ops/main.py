@@ -20,4 +20,4 @@ operations = {
 }
 
 def run(clients):
-    run_menu("服务器初始化", operations, clients)
+    return run_menu("服务器初始化", operations, clients)
