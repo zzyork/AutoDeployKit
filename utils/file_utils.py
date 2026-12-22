@@ -255,7 +255,7 @@ def remote_download_or_upload(client, url, local_path, remote_path, failure_mess
         print_warning("返回上一级菜单\n")
         return False
 
-def upload_file_with_vars(client, local_path, remote_path, variables: dict):
+def upload_file_with_vars(client, local_path, remote_path, variables: dict, *, force=False):
     """读取模板文件，替换变量后上传到远程服务器，显示传输进度"""
     # 1. 读取模板文件内容
     with open(local_path, 'r', encoding='utf-8') as f:
@@ -271,7 +271,7 @@ def upload_file_with_vars(client, local_path, remote_path, variables: dict):
         tmpfile_path = tmpfile.name
 
     try:
-        upload_file(client, tmpfile_path, remote_path)
+        upload_file(client, tmpfile_path, remote_path, force=force)
         print_info(f"配置文件上传完成: {remote_path}")
         
     except Exception as e:

@@ -207,8 +207,10 @@ def install_redis(client, version=None):
                 print_warning("redis.conf权限调整失败: " + (config_mode_error or config_path))
             print_success("✓ redis.conf配置完成: " + config_path + "\n")
 
-            current_version,_, _ = run_command(client, r'redis-cli -v 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-            current_version = current_version.strip() if current_version else ""
+            current_version = _installed_version(client)
+            if not current_version:
+                print_error('无法验证 Redis 版本')
+                return None
             print_info("安装完成！当前redis版本：" + current_version)
             if confirm_yes_no("\n是否配置systemd守护进程？", default=False):
                 local_path = os.path.join("config", "redis", "redis.service")
@@ -481,6 +483,15 @@ def rollback_redis(client):
         print_error(f'Redis 回滚未完成，请核查服务与备份: {exc}')
 
 
+def _installed_version(client):
+    for executable in ('/usr/bin/redis-cli', 'redis-cli'):
+        output, _, status = run_command(client, executable + ' --version')
+        match = re.fullmatch(r'redis-cli (\d+\.\d+\.\d+).*', output.strip())
+        if status == 0 and match:
+            return match[1]
+    return ''
+
+
 def manage_redis(client):
     stable_status, info = get_stable_version("http://download.redis.io/releases/", "7.4")
     if stable_status == 0:
@@ -490,8 +501,7 @@ def manage_redis(client):
         return
     print_info("Redis最新稳定版为：" + stable_version)
     while True:
-        current_version, _, version_status = run_command(client, r'redis-cli -v 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-        current_version = current_version.strip() if version_status == 0 and current_version else ""
+        current_version = _installed_version(client)
         print("=== Redis软件管理 ===")
         if not current_version:
             print("1. 安装 Redis 最新稳定版")

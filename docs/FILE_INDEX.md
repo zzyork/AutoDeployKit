@@ -117,10 +117,10 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `middleware_ops/main.py` | 注册中间件菜单 | `operations`、`run` |
-| `middleware_ops/nginx_manager.py` | Nginx 安装、升级、备份、回滚 | `install_nginx`、`upgrade_nginx`、`backup_nginx`、`rollback_nginx`、`list_nginx_backups`、`manage_nginx` |
+| `middleware_ops/nginx_manager.py` | Nginx 安装、升级、多版本配置备份与回滚 | `install_nginx`、`upgrade_nginx`、`backup_nginx`、`rollback_nginx`、`list_nginx_backups`、`manage_nginx` |
 | `middleware_ops/mysql_manager.py` | MySQL 服务端版本检测、安装、项目布局下的程序和配置文件备份与分项离线恢复 | `get_mysql_server_version`、`install_mysql`、`backup_mysql`、`rollback_mysql`、`list_mysql_backups`、`manage_mysql` |
-| `middleware_ops/redis_manager.py` | Redis 安装、备份、回滚；安装密码输入以星号掩码回显 | `_read_redis_password`、`install_redis`、`backup_redis`、`rollback_redis`、`list_redis_backups`、`manage_redis` |
-| `middleware_ops/rabbitmq_manager.py` | RabbitMQ 安装及版本相关配置 | `install_rabbitmq`、`upgrade_rabbitmq`、`backup_rabbitmq`、`rollback_rabbitmq`、`list_rabbitmq_backups`、`manage_rabbitmq` |
+| `middleware_ops/redis_manager.py` | Redis 安装、版本检测、备份、回滚；安装密码输入以星号掩码回显 | `_read_redis_password`、`install_redis`、`backup_redis`、`rollback_redis`、`list_redis_backups`、`manage_redis` |
+| `middleware_ops/rabbitmq_manager.py` | RabbitMQ 安装、版本与服务检测、程序和服务配置备份回滚 | `install_rabbitmq`、`upgrade_rabbitmq`、`backup_rabbitmq`、`rollback_rabbitmq`、`list_rabbitmq_backups`、`manage_rabbitmq` |
 | `middleware_ops/elasticsearch_manager.py` | Elasticsearch 7 指定版本/最新版单节点安装，参数交互预览、环境与路径检查、官方摘要校验、JVM 诊断目录配置、旧版 JVM 兼容、systemd 和实例状态管理；远程命令逐条经过 SSH 组件 | `manage_elasticsearch`、`install_elasticsearch`、`_environment`、`_preflight`、`_render`、`_jvm_options`、`_health` |
 | `middleware_ops/__init__.py` | 包标识 | 无公开入口 |
 
@@ -129,7 +129,7 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `monitor_ops/main.py` | 注册监控菜单 | `operations`、`run` |
-| `monitor_ops/prometheus_monitor.py` | Prometheus 安装和管理 | `install_prometheus`、`manage_prometheus` |
+| `monitor_ops/prometheus_monitor.py` | Prometheus 安装、服务配置和启动验证 | `install_prometheus`、`manage_prometheus` |
 | `monitor_ops/node_exporter.py` | node-exporter 安装、端口和指标检查 | `install_node_exporter`、`manage_node_exporter` |
 | `monitor_ops/mysql_exporter.py` | mysqld-exporter 安装 | `install_mysqld_exporter`、`manage_mysql_exporter` |
 | `monitor_ops/redis_exporter.py` | redis-exporter 安装 | `install_redis_exporter`、`manage_redis_exporter` |
@@ -141,7 +141,7 @@
 | --- | --- | --- |
 | `software_ops/main.py` | 注册软件菜单 | `operations`、`run` |
 | `software_ops/docker_manager.py` | Docker、Compose 安装、Docker 配置校验和失败检查 | `install_docker`、`install_docker_compose`、`manage_docker` |
-| `software_ops/minio_manager.py` | Minio 安装和管理 | `install_minio`、`manage_minio` |
+| `software_ops/minio_manager.py` | MinIO 安装、服务启动和防火墙验证 | `install_minio`、`manage_minio` |
 | `software_ops/supervisor_manager.py` | Supervisor 安装和 ini 增删改 | `install_supervisor`、`configure_ini`、`add_ini`、`modify_ini`、`delete_ini`、`manage_supervisor` |
 | `software_ops/jdk_manager.py` | JDK 版本查询、下载和安装 | `get_current_jdk_version`、`get_foojay_jdk_package`、`install_jdk`、`manage_jdk` |
 | `software_ops/__init__.py` | 包标识 | 无公开入口 |
@@ -150,8 +150,8 @@
 
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
-| `server_check/main.py` | 注册检查项、执行 CLI 巡检、写 Markdown 报告 | `CHECK_HANDLERS`、`inspect_server`、`choose_report_path`、`run` |
-| `server_check/common.py` | 默认巡检配置和配置合并 | `DEFAULT_CONFIG`、`load_config` |
+| `server_check/main.py` | 执行 CLI 巡检、汇总采集失败与风险、并发生成独立 Markdown 报告 | `CHECK_HANDLERS`、`inspect_server`、`choose_report_path`、`run` |
+| `server_check/common.py` | 默认巡检配置、配置合并和检查状态判定 | `DEFAULT_CONFIG`、`load_config`、`valid_service_state` |
 | `server_check/server_info.py` | 主机基础信息 | `server_info` |
 | `server_check/server_resources.py` | CPU、内存、磁盘、Swap 资源 | `system_resources` |
 | `server_check/security.py` | 安全配置检查 | `security_info` |
@@ -161,15 +161,15 @@
 | `server_check/supervisor.py` | Supervisor 状态 | `supervisor_status` |
 | `server_check/error_logs.py` | journal 和日志文件错误汇总 | `log_error` |
 | `server_check/monitors.py` | 监控服务状态 | `monitors` |
-| `server_check/config.json` | 巡检配置覆盖项 | JSON 配置，不含凭据 |
+| `server_check/config.json` | 巡检配置覆盖项及服务候选顺序 | JSON 配置，不含凭据 |
 | `server_check/__init__.py` | 包标识 | 无公开入口 |
 
 ## 共享模块和文件
 
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
-| `utils/ssh_utils.py` | SSH 连接管理、跳板机和命令执行，支持以登录用户执行及传入标准输入 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live` |
-| `utils/file_utils.py` | 下载、上传、校验、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `download_file`、`upload_file`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
+| `utils/ssh_utils.py` | SSH 连接管理、跳板机和限时命令执行，支持标准输入及分流读取 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live` |
+| `utils/file_utils.py` | 下载、上传、模板按需强制部署、校验、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `download_file`、`upload_file`、`upload_file_with_vars`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
 | `utils/linux_distro.py` | 解析 `/etc/os-release`，按发行版和版本映射 RPM 系列；Anolis OS/OpenCloudOS 7/8 对应 EL7/8，Alibaba Cloud Linux 2/3 对应 EL7/8，不依赖 ID_LIKE 放行 | `_parse_os_release`、`get_linux_distribution` |
 | `utils/software_check.py` | 检查软件是否安装、进程是否运行 | `check_software_started` |
 | `utils/server_utils.py` | IP 地址校验 | `is_valid_ip` |

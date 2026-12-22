@@ -1,25 +1,29 @@
+from server_check.common import FAILED
 from utils.output import print_error
 from utils.ssh_utils import run_command
 
 
 def network_info(client, filename, config=None, alerts=None):
     errors = []
-    ports, err, status = run_command(
-        client,
-        "if command -v netstat >/dev/null 2>&1; then netstat -tupln | grep -E 'LISTEN' | awk '{print $4}' || true; elif command -v ss >/dev/null 2>&1; then ss -tupln | grep -E 'LISTEN' | awk '{print $5}' || true; else echo '未安装 netstat/ss'; fi",
-    )
-    if status != 0:
-        errors.append("开放端口列表：" + (err.strip() or ports.strip() or f"退出码 {status}"))
+    ports, err, status = run_command(client, 'ss -lntH')
+    if status == 127:
+        ports, err, status = run_command(client, 'netstat -lnt')
+    if status or err:
+        errors.append('开放端口列表：' + (err or f'退出码 {status}'))
+    else:
+        ports = '\n'.join(row.split()[3] for row in ports.splitlines() if 'LISTEN' in row)
 
     network, err, status = run_command(
         client,
         "ip -o -4 addr | awk '!/docker|veth|br-|cni|flannel|tun|kube/ && $2!=\"lo\" {print $2, $4}' | uniq",
     )
-    if status != 0:
+    if status != 0 or err or not network.strip():
         errors.append("网卡地址信息：" + (err.strip() or network.strip() or f"退出码 {status}"))
 
     if errors:
         print_error("获取网络信息出错：" + "; ".join(errors))
+        if alerts is not None:
+            alerts.append(FAILED + "网络信息：" + "、".join(e.split('：')[0] for e in errors))
         return None
 
     rows = [line.split() for line in network.strip().splitlines() if line.strip()]

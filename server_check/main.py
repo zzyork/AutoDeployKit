@@ -1,11 +1,14 @@
 import datetime
 import os
 import sys
+import re
+import tempfile
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from colorama import Fore
 
-from server_check.common import DEFAULT_CONFIG, load_config
+from server_check.common import DEFAULT_CONFIG, FAILED, SKIPPED, load_config
 from server_check.docker import docker_status
 from server_check.error_logs import log_error
 from server_check.monitors import monitors
@@ -32,64 +35,74 @@ CHECK_HANDLERS = {
 }
 
 
+def _safe_name(value):
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', value).strip(' .')[:80] or 'unknown'
+
+
 def inspect_server(ip, client, path, config):
     with buffer_output():
         print_info(f"当前操作的服务器：[{ip}]")
-        hostname, err, status = run_command(client, "hostname")
-        if status != 0:
-            print_error(f"[{ip}] 获取主机名失败：{err or hostname}")
-            return
-
-        timestamp = datetime.datetime.now().strftime("%Y%m")
-        group = sys.argv[2] if len(sys.argv) > 2 else "ungrouped"
-        file_path = os.path.join(path, group, timestamp)
-
-        try:
-            os.makedirs(file_path, exist_ok=True)
-        except Exception as exc:
-            print_error(f"创建目录 {file_path} 失败：{exc}")
-            return
-
-        filename = os.path.join(file_path, f"{ip}_{hostname.strip()}.md")
-        body_filename = filename + ".body"
         alerts = []
-
+        normal = []
         try:
-            now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            with open(body_filename, "w", encoding="utf-8"):
-                pass
-
-            for check_name in config.get("checks", DEFAULT_CONFIG["checks"]):
-                handler = CHECK_HANDLERS.get(check_name)
-                if not handler:
-                    print_warning(f"[{ip}] 未知巡检项，已跳过：{check_name}")
-                    continue
-                handler(client, body_filename, config, alerts)
-
-            with open(filename, "w", encoding="utf-8") as f:
-                f.write(f"# 服务器巡检报告 - {hostname.strip()} ({ip})\n\n")
-                f.write(f"- 生成时间：`{now_str}`\n\n")
-                f.write("---\n\n")
-
-            with open(filename, "a", encoding="utf-8") as f:
-                f.write("## 风险摘要\n\n")
-                if alerts:
-                    for alert in alerts:
-                        f.write(f"- {alert}\n")
-                else:
-                    f.write("- ✅ 未发现达到告警阈值的风险项。\n")
-                f.write("\n---\n\n")
-            with open(body_filename, "r", encoding="utf-8") as body, open(filename, "a", encoding="utf-8") as report:
-                report.write(body.read())
-            os.remove(body_filename)
-            print_info(f"[{ip}] 巡检完成，报告已生成：{filename}")
+            hostname, _, status = run_command(client, 'hostname')
+            if status or not hostname.strip():
+                raise ValueError('主机名为空或命令失败')
         except Exception as exc:
-            print_error(f"[{ip}] 执行失败：{exc}")
-            try:
-                if os.path.exists(body_filename):
-                    os.remove(body_filename)
-            except Exception:
-                pass
+            hostname = 'unknown'
+            alerts.append(f'{FAILED}主机名（{type(exc).__name__}）')
+
+        now = datetime.datetime.now()
+        group = sys.argv[2] if len(sys.argv) > 2 else 'ungrouped'
+        directory = os.path.join(path, _safe_name(group), now.strftime('%Y%m'))
+        name = f'{_safe_name(ip)}_{_safe_name(hostname)}_{now:%d_%H%M%S_%f}_{uuid.uuid4().hex}.md'
+        filename = os.path.join(directory, name)
+        try:
+            os.makedirs(directory, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=directory) as work:
+                body = os.path.join(work, 'body')
+                with open(body, 'w', encoding='utf-8'):
+                    pass
+                checks = config.get('checks', DEFAULT_CONFIG['checks'])
+                if not checks:
+                    alerts.append(SKIPPED + '未配置检查项')
+                for check in checks:
+                    handler = CHECK_HANDLERS.get(check)
+                    if not handler:
+                        alerts.append(f'{SKIPPED}未知巡检项 {check}')
+                        continue
+                    try:
+                        before = len(alerts)
+                        handler(client, body, config, alerts)
+                        if len(alerts) == before:
+                            normal.append(check)
+                    except Exception as exc:
+                        alerts.append(f'{FAILED}{check}（{type(exc).__name__}）')
+                        print_error(f'[{ip}] {check} 采集失败：{exc}')
+
+                report = os.path.join(work, 'report')
+                with open(report, 'w', encoding='utf-8') as f:
+                    f.write(f"# 服务器巡检报告 - {hostname.strip()} ({ip})\n\n")
+                    f.write(f"- 生成时间：`{now:%Y-%m-%d %H:%M:%S}`\n\n---\n\n## 风险摘要\n\n")
+                    if any(item.startswith(FAILED) for item in alerts):
+                        f.write('- ❌ **检查不完整，存在采集失败。**\n')
+                    if normal and alerts:
+                        f.write('- ✅ 检查正常：' + '、'.join(normal) + '\n')
+                    if not alerts:
+                        f.write('- ✅ 未发现达到告警阈值的风险项。\n')
+                    for alert in alerts:
+                        f.write(f'- {alert}\n')
+                    f.write('\n---\n\n')
+                    with open(body, encoding='utf-8') as source:
+                        f.write(source.read())
+                # 同一文件系统内原子发布，已有同名文件时拒绝覆盖。
+                if os.name == 'nt':
+                    os.rename(report, filename)
+                else:
+                    os.link(report, filename)
+            print_info(f"[{ip}] 巡检完成，报告已生成：{filename}")
+        except OSError as exc:
+            print_error(f"[{ip}] 写入巡检报告失败：{exc}")
 
 
 def choose_report_path(default_path):

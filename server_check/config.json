@@ -41,7 +41,7 @@
     {"name": "nginx", "candidates": ["nginx"]},
     {"name": "mysqld", "candidates": ["mysqld"]},
     {"name": "redis", "candidates": ["redis"]},
-    {"name": "rabbitmq", "candidates": ["rabbitmqd", "rabbitmq-server", "rabbitmq"]},
+    {"name": "rabbitmq", "candidates": ["rabbitmq-server", "rabbitmqd", "rabbitmq"]},
     {"name": "docker", "candidates": ["docker", "dockerd"]},
     {"name": "minio", "candidates": ["minio"]},
     {"name": "supervisord", "candidates": ["supervisord"]},

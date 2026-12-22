@@ -12,12 +12,15 @@ from getpass import getpass
 from colorama import Fore
 
 from utils.choice import confirm_yes_no, menu_choice
-from utils.file_utils import get_eol_date, get_stable_version, remote_download_or_upload, upload_file
+from utils.file_utils import remote_download_or_upload, upload_file
 from utils.linux_distro import get_linux_distribution
 from utils.output import print_error, print_info, print_success, print_warning
 from utils.ssh_utils import run_command, run_command_live
 
 RABBITMQ_VERSION = "4.2.0"
+RABBIT_ROOT = "/usr/local/rabbitmq_server4.2"
+RABBIT_UNIT = "/etc/systemd/system/rabbitmq-server.service"
+RABBIT_CTL = RABBIT_ROOT + "/sbin/rabbitmqctl"
 ERLANG_VERSION = "27.3.4.11"
 # GitHub release asset digests; cached/team-library packages must match as well.
 RABBITMQ_SHA256 = "5eaebefc8d2e3e24fe123a38769577f98d2085e56429bc5024fd437e65514c85"
@@ -47,9 +50,9 @@ def install_rabbitmq(client, version=None):
         print_error(str(exc))
         return
     el_version = distribution["el_series"]
-    install_path = "/usr/local/rabbitmq_server4.2"
+    install_path = RABBIT_ROOT
     profile_path = "/etc/profile.d/rabbitmq.sh"
-    service_path = "/etc/systemd/system/rabbitmq-server.service"
+    service_path = RABBIT_UNIT
     installed, error, status = run_command(client, "rpm -q rabbitmq-server")
     if status == 0:
         print_info("RabbitMQ 已安装：" + installed)
@@ -181,7 +184,7 @@ def _configure_rabbitmq(client, install_path, erl_path):
     if status != 0:
         print_warning("未检测到运行中的 systemd，跳过服务配置及管理员创建")
         return
-    service_path = "/etc/systemd/system/rabbitmq-server.service"
+    service_path = RABBIT_UNIT
     service = (
         "[Unit]\nDescription=RabbitMQ broker\nAfter=syslog.target network.target\n\n"
         "[Service]\nType=simple\nUser=root\nGroup=root\n"
@@ -212,6 +215,9 @@ def _configure_rabbitmq(client, install_path, erl_path):
     output, error, status = run_command(client, ctl + " --timeout 60 await_startup")
     if status != 0:
         print_error("RabbitMQ 启动验证失败：" + (error or output))
+        return
+    if not _rabbit_active(client):
+        print_error("RabbitMQ 服务状态异常")
         return
     output, status = run_command_live(client, "systemctl enable rabbitmq-server")
     if status != 0:
@@ -278,196 +284,68 @@ def _create_rabbitmq_admin(client, ctl):
 def upgrade_rabbitmq(client, version=None):
     # TODO：实现升级逻辑
     pass
-    # print_info("开始升级 RabbitMQ 到最新发行版 " + version + "......\n")
 
-    # # 先备份当前版本
-    # print_info("升级前备份当前rabbitmq版本...")
-    # backup_info = backup_rabbitmq(client)
-    # if backup_info is None:
-    #     print_warning("备份失败，是否继续升级？")
-    #     if not confirm_yes_no("继续升级？", default=False):
-    #         print_warning("取消升级操作")
-    #         return None
-    # else:
-    #     print_success("备份完成，开始升级...")
 
-    # # 获取当前RabbitMQ安装路径
-    # current_rabbitmq_path, _, _ = run_command(client, "which rabbitmq")
-    # install_path = current_rabbitmq_path.replace("/bin/rabbitmq", "")
-    # if not confirm_yes_no(f"当前RabbitMQ安装路径: {install_path}\n是否继续升级？", default=False):
-    #     print_warning("返回上一级菜单\n")
-    #     return None
+def _rabbit_active(client):
+    state, _, status = run_command(client, 'systemctl is-active rabbitmq-server.service')
+    return status == 0 and state == 'active'
 
-    # print_info("开始下载源码包并编译安装")
-    # local_path = os.path.join("packages", "rabbitmq-" + version + ".tar.gz")
-    # url = "https://dev.rabbitmq.com/get/Downloads/RabbitMQ-8.0/rabbitmq-" + version + "-linux-glibc2.28-x86_64.tar.xz"
-    # remote_path = "/usr/local/src/rabbitmq-" + version + ".tar.gz"
 
-    # try:
-    #     download_file(url, local_path)
-    # except RuntimeError as e:
-    #     print_error(f"下载失败，中止升级: {e}")
-    #     print_warning("返回上一级菜单\n")
-    #     return None
-    # upload_file(client, local_path, remote_path)
-    # cmds = [
-    #     "tar zxf " + remote_path + " -C /usr/local/src/",
-    #     "cd /usr/local/src/rabbitmq-" + version + "&& ./configure --prefix=" + install_path + " --with-http_stub_status_module --with-http_gzip_static_module --with-http_realip_module --with-http_sub_module --with-http_ssl_module --with-http_v2_module --with-stream",
-    #     "cd /usr/local/src/rabbitmq-" + version + "&& make && make install",
-    #     "ln -fs " + install_path + "/sbin/rabbitmq /usr/bin/rabbitmq"
-    # ]
+def _rabbit_version(client):
+    version, _, status = run_command(client, RABBIT_CTL + ' version')
+    return version if status == 0 and re.fullmatch(r'\d+\.\d+\.\d+', version) else ''
 
-    # cmd_status = 0
-    # for cmd in cmds:
-    #     output, cmd_status = run_command_live(client, cmd)
-    #     if cmd_status != 0 :
-    #         print_error(f"\n命令执行失败: {cmd}")
-    #         print_warning("升级失败，是否回滚到之前版本？")
-    #         if confirm_yes_no("是否回滚？", default=False) and backup_info:
-    #             rollback_rabbitmq(client)
-    #         else:
-    #             print_warning("中止当前操作，返回上一级菜单\n")
-    #         break
 
-    # if cmd_status == 0:
-    #     current_version, _, _ = run_command(client, r'rabbitmq -V 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-    #     current_version = current_version.strip() if current_version else ""
-    #     print_success(f"\n升级已完成！\n当前rabbitmq版本: {current_version}")
-    #     print_info("建议在非业务高峰期手动重启rabbitmq")
-        
-    #     # 询问是否立即重启
-    #     if confirm_yes_no("是否立即重启rabbitmq？", default=False):
-    #         print_info("重启rabbitmq服务...")
-    #         output, status = run_command_live(client, 'systemctl restart rabbitmqd')
-    #         if status == 0:
-    #             print_success("rabbitmq服务重启成功")
-    #         else:
-    #             print_error("rabbitmq服务重启失败，请检查配置")
-    #             print_warning("如果需要，可以使用回滚功能恢复到之前版本")
+def _rabbit_files(client, root, unit):
+    content, _, status = run_command(client, 'cat ' + unit)
+    if status or f'ExecStart={RABBIT_ROOT}/sbin/rabbitmq-server' not in content.splitlines():
+        return False
+    return all(run_command(client, f'test -x {root}/sbin/{name}')[2] == 0
+               for name in ('rabbitmq-server', 'rabbitmqctl'))
+
 
 def backup_rabbitmq(client):
-    """备份当前rabbitmq安装，用于回滚"""
-    print_info("开始备份当前rabbitmq安装...")
-    
-    # 获取当前版本信息
-    output, error, status = run_command(client, r'rabbitmq -V | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-    if status != 0:
-        print_error("无法获取当前rabbitmq版本信息")
-        return None
-    
-    current_version = output.strip() if output else ""
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_dir = f"/data/backups/rabbitmq_backup_{current_version}_{timestamp}"
-    
-    print_info(f"创建备份目录: {backup_dir}")
-    
-    # 创建备份目录
-    output, error, status = run_command(client, f'mkdir -p {backup_dir}')
-    if status != 0:
-        print_error(f"创建备份目录失败: {backup_dir}")
-        return None
-    
-    # 备份rabbitmq二进制文件
-    print_info("备份rabbitmq二进制文件...")
-    output, status = run_command_live(client, 'which rabbitmq')
-    if status == 0:
-        rabbitmq_binary = output.strip()
-        output, error, status = run_command(client, f'cp -a {rabbitmq_binary} {backup_dir}/rabbitmq')
-        if status != 0:
-            print_error("备份rabbitmq二进制文件失败")
-            return None
-    else:
-        print_error("无法找到rabbitmq二进制文件路径")
-        return None
-    
-    # 备份rabbitmq安装目录
-    print_info("备份rabbitmq安装目录...")
-    install_dirs = []
-    output, error, status = run_command(client, 'find /usr/local -maxdepth 1 -name "rabbitmq*" -type d')
-    if status == 0 and output.strip():
-        install_dirs = output.strip().split('\n')
-        for install_dir in install_dirs:
-            if install_dir.strip():
-                dir_name = os.path.basename(install_dir.strip())
-                output, status = run_command_live(client, f'cp -a {install_dir} {backup_dir}/{dir_name}')
-                if status != 0:
-                    print_error(f"备份安装目录失败: {install_dir}")
-                    return None
-    
-    # 备份配置文件
-    print_info("备份配置文件...")
-    config_files = []
-    
-    # 备份my.cnf
-    output, error, status = run_command(client, 'test -f /etc/my.cnf')
-    if status == 0:
-        config_files.append('/etc/my.cnf')
-        output, status = run_command_live(client, f'cp -a /etc/my.cnf {backup_dir}/')
-        if status != 0:
-            print_error("备份my.cnf文件失败")
-            return None
-    
-    # 备份其他可能的配置文件
-    output, error, status = run_command(client, 'find /etc -name "*.cnf" -type f 2>/dev/null | grep rabbitmq')
-    if status == 0 and output.strip():
-        rabbitmq_configs = output.strip().split('\n')
-        for config_file in rabbitmq_configs:
-            if config_file.strip() and config_file.strip() != '/etc/my.cnf':
-                config_files.append(config_file.strip())
-                config_name = os.path.basename(config_file.strip())
-                output, status = run_command_live(client, f'cp -a {config_file.strip()} {backup_dir}/{config_name}')
-                if status != 0:
-                    print_error(f"备份配置文件失败: {config_file.strip()}")
-                    return None
-    
-    # 备份systemd服务文件
-    print_info("备份systemd服务文件...")
-    output, error, status = run_command(client, 'test -f /etc/systemd/system/rabbitmqd.service')
-    if status == 0:
-        output, status = run_command_live(client, f'cp -a /etc/systemd/system/rabbitmqd.service {backup_dir}/')
-        if status != 0:
-            print_error("备份systemd服务文件失败")
-            return None
-    
-    # 备份数据目录（可选，询问用户）
+    version = _rabbit_version(client)
+    if not version or not _rabbit_files(client, RABBIT_ROOT, RABBIT_UNIT):
+        print_error('RabbitMQ 版本、程序或服务文件与项目安装布局不符')
+        return
+    timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    directory = f'/data/backups/rabbitmq_backup_{version}_{timestamp}'
+    commands = ['mkdir -p /data/backups', f'mkdir -m 700 {directory}',
+                f'cp -a {RABBIT_UNIT} {directory}/']
+    # 通用发行包的 var 可能包含实时消息数据，程序回滚不得覆盖它。
+    parts = ['sbin', 'plugins']
+    for part in ('etc', 'escript'):
+        _, err, status = run_command(client, f'test -d {RABBIT_ROOT}/{part}')
+        if status == 0:
+            parts.append(part)
+        elif status != 1 or err:
+            print_error('检查 RabbitMQ 目录失败：' + part)
+            return
+    commands.extend(f'cp -a {RABBIT_ROOT}/{part} {directory}/' for part in parts)
     data_dirs = []
-    if confirm_yes_no("是否备份数据目录（可能很大，建议单独备份）？", default=False):
-        print_info("备份数据目录...")
-        # 常见的数据目录位置
-        possible_data_dirs = ['/data/rabbitmq', '/var/lib/rabbitmq', '/usr/local/rabbitmq/data']
-        for data_dir in possible_data_dirs:
-            output, error, status = run_command(client, f'test -d {data_dir}')
+    if confirm_yes_no('是否备份数据目录（可能很大，建议单独备份）？', default=False):
+        for path in (RABBIT_ROOT + '/var', '/data/rabbitmq', '/var/lib/rabbitmq', '/usr/local/rabbitmq/data'):
+            _, err, status = run_command(client, 'test -d ' + path)
             if status == 0:
-                data_dirs.append(data_dir)
-                dir_name = os.path.basename(data_dir)
-                output, status = run_command_live(client, f'cp -a {data_dir} {backup_dir}/data_{dir_name}')
-                if status != 0:
-                    print_error(f"备份数据目录失败: {data_dir}")
-                    return None
-    
-    # 创建备份信息文件
-    backup_info = {
-        "version": current_version,
-        "timestamp": timestamp,
-        "backup_dir": backup_dir,
-        "rabbitmq_binary": rabbitmq_binary if 'rabbitmq_binary' in locals() else None,
-        "install_dirs": install_dirs,
-        "config_files": config_files,
-        "systemd_service": "/etc/systemd/system/rabbitmqd.service",
-        "data_dirs": data_dirs
-    }
-    
-    backup_info_file = f"{backup_dir}/backup_info.json"
-    backup_info_json = json.dumps(backup_info, indent=2, ensure_ascii=False)
-    
-    # 写入备份信息文件
-    output, error, status = run_command(client, f'cat > {backup_info_file} << EOF\n{backup_info_json}\nEOF')
-    if status != 0:
-        print_error("创建备份信息文件失败")
-        return None
-    
-    print_success(f"rabbitmq备份完成！备份目录: {backup_dir}")
-    return backup_info
+                commands.append(f'cp -a {path} {directory}/data_{len(data_dirs)}')
+                data_dirs.append(path)
+            elif status != 1 or err:
+                print_error('检查 RabbitMQ 数据目录失败：' + path)
+                return
+    info = dict(version=version, timestamp=timestamp, backup_dir=directory,
+                rabbitmq_binary=RABBIT_ROOT + '/sbin/rabbitmq-server', install_dirs=[RABBIT_ROOT],
+                systemd_service=RABBIT_UNIT, parts=parts, data_dirs=data_dirs)
+    for command in commands:
+        if run_command(client, command)[2]:
+            print_error('RabbitMQ 备份失败：' + command)
+            return
+    if run_command(client, f'tee {directory}/backup_info.json', stdin_text=json.dumps(info))[2]:
+        print_error('创建 RabbitMQ 备份清单失败')
+        return
+    print_success('RabbitMQ 备份完成：' + directory)
+    return info
+
 
 def rollback_rabbitmq(client):
     """回滚rabbitmq到之前的版本"""
@@ -479,7 +357,9 @@ def rollback_rabbitmq(client):
         print_warning("未找到任何rabbitmq备份")
         return
     
-    backup_dirs = output.strip().split('\n')
+    backup_dirs = _rabbit_dirs(output)
+    if not backup_dirs:
+        return
     print_info("找到以下备份:")
     for i, backup_dir in enumerate(backup_dirs, 1):
         # 读取备份信息
@@ -515,78 +395,42 @@ def rollback_rabbitmq(client):
         print_error("备份信息文件格式错误")
         return
     
-    # 确认回滚
-    print_warning(f"即将回滚rabbitmq到版本 {backup_info['version']}")
-    print_warning("这将覆盖当前的rabbitmq安装")
-    if not confirm_yes_no(f"即将回滚rabbitmq到版本 {backup_info['version']}\n这将覆盖当前的rabbitmq安装\n确认回滚？", default=False):
-        print_warning("取消回滚操作")
+    parts = backup_info.get('parts') if isinstance(backup_info, dict) else None
+    unit = selected_backup + '/rabbitmq-server.service'
+    if (parts not in (['sbin', 'plugins'], ['sbin', 'plugins', 'etc'],
+                      ['sbin', 'plugins', 'escript'], ['sbin', 'plugins', 'etc', 'escript']) or
+            backup_info.get('systemd_service') != RABBIT_UNIT or
+            backup_info.get('install_dirs') != [RABBIT_ROOT] or
+            backup_info.get('backup_dir') != selected_backup or
+            not re.fullmatch(r'\d+\.\d+\.\d+', str(backup_info.get('version'))) or
+            not _rabbit_files(client, selected_backup, unit) or
+            any(run_command(client, f'test -d {selected_backup}/{part}')[2] for part in parts)):
+        print_error('RabbitMQ 备份不完整或旧版服务路径不匹配，已中止回滚')
         return
-    
-    print_info("开始回滚rabbitmq...")
-    
-    # 停止rabbitmq服务
-    print_info("停止rabbitmq服务...")
-    output, status = run_command_live(client, 'systemctl stop rabbitmqd 2>/dev/null || pkill rabbitmqd 2>/dev/null || true')
-    
-    # 恢复rabbitmq二进制文件
-    if backup_info.get('rabbitmq_binary'):
-        print_info("恢复rabbitmq二进制文件...")
-        output, status = run_command_live(client, f'cp -a {selected_backup}/rabbitmq /usr/bin/rabbitmq')
-        if status != 0:
-            print_error("恢复rabbitmq二进制文件失败")
+    commands = [f'cp -a {selected_backup}/{part}/. {RABBIT_ROOT}/{part}/' for part in parts]
+    commands.extend([f'cp -aT {unit} {RABBIT_UNIT}', 'systemctl daemon-reload'])
+    print_info('\n'.join(commands))
+    if not confirm_yes_no(f"确认回滚 RabbitMQ 到 {backup_info['version']}？", default=False):
+        return
+    for command in commands:
+        if run_command_live(client, command)[1]:
+            print_error('RabbitMQ 回滚未完成：' + command)
             return
-    
-    # 恢复安装目录
-    if backup_info.get('install_dirs'):
-        print_info("恢复rabbitmq安装目录...")
-        for install_dir in backup_info['install_dirs']:
-            dir_name = os.path.basename(install_dir)
-            output, status = run_command_live(client, f'cp -a {selected_backup}/{dir_name} {install_dir}')
-            if status != 0:
-                print_error(f"恢复安装目录失败: {install_dir}")
-                return
-    
-    # 恢复配置文件
-    if backup_info.get('config_files'):
-        print_info("恢复配置文件...")
-        for config_file in backup_info['config_files']:
-            if config_file == '/etc/my.cnf':
-                output, status = run_command_live(client, f'cp -a {selected_backup}/my.cnf {config_file}')
-            else:
-                config_name = os.path.basename(config_file)
-                output, status = run_command_live(client, f'cp -a {selected_backup}/{config_name} {config_file}')
-            if status != 0:
-                print_error(f"恢复配置文件失败: {config_file}")
-                return
-    
-    # 恢复systemd服务文件
-    if backup_info.get('systemd_service'):
-        print_info("恢复systemd服务文件...")
-        output, status = run_command_live(client, f'cp -a {selected_backup}/rabbitmqd.service /etc/systemd/system/')
-        if status == 0:
-            output, status = run_command_live(client, 'systemctl daemon-reload')
-    
-    # 验证回滚
-    print_info("验证回滚结果...")
-    output, error, status = run_command(client, r'rabbitmq -V | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-    if status == 0:
-        rolled_back_version = output.strip()
-        if rolled_back_version == backup_info['version']:
-            print_success(f"rabbitmq回滚成功！当前版本: {rolled_back_version}")
-            print_info("建议检查配置文件并手动启动rabbitmq服务")
-        else:
-            print_warning(f"版本不匹配，期望: {backup_info['version']}, 实际: {rolled_back_version}")
-    else:
-        print_error("回滚后rabbitmq无法正常启动")
-    
-    # 询问是否启动rabbitmq
-    if confirm_yes_no("是否启动rabbitmq服务？", default=False):
-        print_info("启动rabbitmq服务...")
-        output, status = run_command_live(client, 'systemctl start rabbitmqd')
-        if status == 0:
-            print_success("rabbitmq服务启动成功")
-        else:
-            print_error("rabbitmq服务启动失败，请检查配置")
+    if _rabbit_version(client) != backup_info['version']:
+        print_error('RabbitMQ 回滚后 CLI 版本不匹配')
+        return
+    print_success('RabbitMQ 程序与服务文件已恢复')
+    if confirm_yes_no('是否执行 systemctl restart rabbitmq-server.service 应用回滚？', default=False):
+        if (run_command_live(client, 'systemctl restart rabbitmq-server.service')[1] or
+                run_command(client, RABBIT_CTL + ' --timeout 60 await_startup')[2] or not _rabbit_active(client)):
+            print_error('RabbitMQ 服务重启或验证失败')
+            return
+        print_success('RabbitMQ 服务已运行')
+
+
+def _rabbit_dirs(output):
+    return [p for p in output.splitlines() if re.fullmatch(r'/data/backups/rabbitmq_backup_[\w.-]+', p)]
+
 
 def list_rabbitmq_backups(client):
     print_info("查找rabbitmq备份...")
@@ -596,7 +440,7 @@ def list_rabbitmq_backups(client):
         print_warning("未找到任何rabbitmq备份")
         return
     
-    backup_dirs = output.strip().split('\n')
+    backup_dirs = _rabbit_dirs(output)
     print_success(f"找到 {len(backup_dirs)} 个备份:")
     
     for i, backup_dir in enumerate(backup_dirs, 1):
@@ -618,51 +462,21 @@ def list_rabbitmq_backups(client):
             print(f"{i}. {os.path.basename(backup_dir)} (无信息文件)")
 
 def manage_rabbitmq(client):
-    global current_version, status, lts_version
-    current_version, _, status = run_command(client, r'rabbitmq -V 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1')
-    current_version = current_version.strip() if current_version else ""
-    try:
-        status, info = get_stable_version("https://dev.rabbitmq.com/downloads/rabbitmq/8.0.html", "8.0.")
-    except Exception:
-        status, info = get_stable_version("https://dev.rabbitmq.com/downloads/rabbitmq/", "8.0.")
-    if status == 0:
-        lts_version = info
-        print_info("RabbitMQ最新LTS版本为：" + lts_version)
-    else:
-        print_error(info)
-        return
     while True:
+        current_version = _rabbit_version(client)
         print("========== RabbitMQ软件管理 ==========")
-        if status != 0 or not current_version or current_version == "":
-            print("1. 安装 RabbitMQ 8.0 最新LTS版本")
-            print("2. 安装其他版本的 RabbitMQ （手动指定版本号）")
+        if not current_version:
+            print(f"1. 安装 RabbitMQ {RABBITMQ_VERSION}")
+            print("2. 手动指定版本号")
             print("0. 返回/跳过")
             choice = menu_choice("请选择操作编号: ", valid_choices=['1', '2', '0'], default="0")
-            if choice == "1":
-                install_rabbitmq(client, version=lts_version)
-            elif choice == "2":
-                while True:
-                    input_version = input(Fore.MAGENTA + "请输入要安装的RabbitMQ版本号 (例如 8.0.33): ").strip()
-                    try:
-                        status, info = get_stable_version("https://downloads.rabbitmq.com/archives/community/", input_version)
-                    except Exception:
-                        status, info = get_stable_version("https://dev.rabbitmq.com/downloads/rabbitmq/", input_version)
-                    if status == 0:
-                        version = info
-                        break
-                    else:
-                        print_error(info)
-                eol = get_eol_date("rabbitmq", version)
-                if eol != "Unknown":
-                    print_warning(f"注意: {eol}")
-                install_rabbitmq(client, version=input_version)
-            elif choice == "0":
+            if choice == "0":
                 break
-            else:
-                print("无效选项，请重新输入")
+            version = RABBITMQ_VERSION if choice == '1' else input(Fore.MAGENTA + '请输入版本号: ').strip()
+            install_rabbitmq(client, version=version)
         else:
             print_success("当前RabbitMQ版本：" + current_version)
-            print_info("RabbitMQ最新LTS版本为：" + lts_version)
+            print_info("服务运行中" if _rabbit_active(client) else "服务未运行或状态查询失败")
             print("1. 升级 RabbitMQ 到最新LTS版本")
             print("2. 备份当前 RabbitMQ 版本")
             print("3. 回滚 RabbitMQ 到之前版本")

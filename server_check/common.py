@@ -4,6 +4,16 @@ import os
 from utils.output import print_warning
 
 
+FAILED = "❌ 采集失败："
+SKIPPED = "⏭️ 跳过："
+
+
+def valid_service_state(state, status):
+    if state == 'active':
+        return status == 0
+    return status in (0, 3) and state in ('inactive', 'failed', 'activating', 'deactivating', 'reloading')
+
+
 DEFAULT_CONFIG = {
     "checks": [
         "server_info",
@@ -47,7 +57,7 @@ DEFAULT_CONFIG = {
         {"name": "nginx", "candidates": ["nginx"]},
         {"name": "mysqld", "candidates": ["mysqld"]},
         {"name": "redis", "candidates": ["redis"]},
-        {"name": "rabbitmq", "candidates": ["rabbitmqd", "rabbitmq-server", "rabbitmq"]},
+        {"name": "rabbitmq", "candidates": ["rabbitmq-server", "rabbitmqd", "rabbitmq"]},
         {"name": "docker", "candidates": ["docker", "dockerd"]},
         {"name": "minio", "candidates": ["minio"]},
         {"name": "supervisord", "candidates": ["supervisord"]},

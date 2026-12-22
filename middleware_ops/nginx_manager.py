@@ -1,4 +1,6 @@
 import os
+import hashlib
+import re
 import json
 import datetime
 import shlex
@@ -327,12 +329,38 @@ def upgrade_nginx(client, version=None):
                 print_error("nginx服务重启失败，请检查配置")
                 print_warning("如果需要，可以使用回滚功能恢复到之前版本")
 
+def _config_name(path):
+    return 'conf_' + hashlib.sha256(path.encode()).hexdigest()
+
+
+def _config_copies(info):
+    paths = info.get('config_files')
+    if not isinstance(paths, list) or any(
+        not isinstance(path, str) or not path.startswith('/usr/local/') or
+        posixpath.normpath(path) != path or posixpath.basename(path) != 'nginx.conf'
+        for path in paths
+    ) or len(set(paths)) != len(paths):
+        raise ValueError('Nginx 配置路径清单异常')
+    if 'config_copies' not in info:
+        if len(paths) <= 1:
+            return {path: 'conf_nginx.conf' for path in paths}
+        # 旧版平铺的配置可能已覆盖，只使用同时保存的完整安装目录。
+        roots = info.get('install_dirs', [])
+        if not all(any(path.startswith(root + '/') for root in roots) for path in paths):
+            raise ValueError('旧备份同名配置可能已覆盖，无法确定归属，请人工核查')
+        return {path: path.removeprefix('/usr/local/') for path in paths}
+    copies = {path: _config_name(path) for path in paths}
+    if info['config_copies'] != copies:
+        raise ValueError('Nginx 配置备份映射不完整')
+    return copies
+
+
 def backup_nginx(client):
     """备份当前nginx安装，用于回滚"""
     print_info("开始备份当前nginx安装...")
     nginx_binary = ""
     install_dirs = []
-    config_files = []
+    config_copies = {}
     systemd_service = None
     
     # 获取当前版本信息
@@ -342,13 +370,19 @@ def backup_nginx(client):
         return None
     
     current_version = output.strip() if output else ""
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    if not re.fullmatch(r'\d+\.\d+\.\d+', current_version):
+        print_error('Nginx 版本异常')
+        return None
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup_dir = f"/data/backups/nginx_backup_{current_version}_{timestamp}"
     
     print_info(f"创建备份目录: {backup_dir}")
     
     # 创建备份目录
-    output, error, status = run_command(client, f'mkdir -p {backup_dir}')
+    if run_command(client, 'mkdir -p /data/backups')[2]:
+        print_error('创建备份根目录失败')
+        return None
+    output, error, status = run_command(client, f'mkdir -m 700 {backup_dir}')
     if status != 0:
         print_error(f"创建备份目录失败: {backup_dir}")
         return None
@@ -369,23 +403,32 @@ def backup_nginx(client):
     # 备份nginx安装目录
     print_info("备份nginx安装目录...")
     output, error, status = run_command(client, 'find /usr/local -maxdepth 1 -name "nginx*" -type d')
-    if status == 0 and output.strip():
+    if status:
+        print_error('查找 Nginx 安装目录失败')
+        return None
+    if output.strip():
         install_dirs = [item.strip() for item in output.strip().split('\n') if item.strip()]
+        if run_command(client, f'mkdir {backup_dir}/installs')[2]:
+            print_error('创建 Nginx 安装目录备份区失败')
+            return None
         for install_dir in install_dirs:
             dir_name = posixpath.basename(str(install_dir).strip().replace('\\', '/'))
-            output, error, status = run_command(client, f'cp -a {shlex.quote(str(install_dir))} {shlex.quote(str(backup_dir))}/{shlex.quote(str(dir_name))}')
+            output, error, status = run_command(client, f'cp -a {shlex.quote(str(install_dir))} {shlex.quote(str(backup_dir))}/installs/{shlex.quote(str(dir_name))}')
             if status != 0:
                 print_error(f"备份安装目录失败: {install_dir}")
                 return None
     
     # 备份配置文件
     print_info("备份配置文件...")
-    output, error, status = run_command(client, 'find /usr/local -name "nginx.conf" -type f 2>/dev/null')
-    if status == 0 and output.strip():
-        config_files = [item.strip() for item in output.strip().split('\n') if item.strip()]
-        for config_file in config_files:
-            rel_path = config_file.replace('/usr/local/', '')
-            backup_config_path = f"{backup_dir}/conf_{posixpath.basename(str(rel_path).strip().replace('\\', '/'))}"
+    output, error, status = run_command(client, 'find /usr/local -name "nginx.conf" -type f -print0')
+    if status != 0:
+        print_error('查找 nginx.conf 失败')
+        return None
+    if output.strip():
+        paths = output.rstrip('\0').split('\0') if '\0' in output else output.splitlines()
+        for config_file in paths:
+            config_copies[config_file] = _config_name(config_file)
+            backup_config_path = f"{backup_dir}/{config_copies[config_file]}"
             output, error, status = run_command(client, f'cp -a {shlex.quote(str(config_file))} {shlex.quote(str(backup_config_path))}')
             if status != 0:
                 print_error(f"备份配置文件失败: {config_file}")
@@ -408,7 +451,9 @@ def backup_nginx(client):
         "backup_dir": backup_dir,
         "nginx_binary": nginx_binary,
         "install_dirs": install_dirs,
-        "config_files": config_files,
+        "install_subdir": "installs",
+        "config_files": list(config_copies),
+        "config_copies": config_copies,
         "systemd_service": systemd_service
     }
     
@@ -416,7 +461,7 @@ def backup_nginx(client):
     backup_info_json = json.dumps(backup_info, indent=2, ensure_ascii=False)
     
     # 写入备份信息文件
-    output, error, status = run_command(client, f'cat > {shlex.quote(str(backup_info_file))} << EOF\n{backup_info_json}\nEOF')
+    output, error, status = run_command(client, f'tee {backup_info_file}', stdin_text=backup_info_json)
     if status != 0:
         print_error("创建备份信息文件失败")
         return None
@@ -434,7 +479,10 @@ def rollback_nginx(client):
         print_warning("未找到任何nginx备份")
         return
     
-    backup_dirs = output.strip().split('\n')
+    backup_dirs = [p for p in output.splitlines() if re.fullmatch(r'/data/backups/nginx_backup_[\w.-]+', p)]
+    if not backup_dirs:
+        print_error('备份目录异常')
+        return
     print_info("找到以下备份:")
     for i, backup_dir in enumerate(backup_dirs, 1):
         # 读取备份信息
@@ -470,6 +518,27 @@ def rollback_nginx(client):
         print_error("备份信息文件格式错误")
         return
     
+    try:
+        if not isinstance(backup_info, dict) or backup_info.get('backup_dir') != selected_backup:
+            raise ValueError('备份目录不匹配')
+        roots = backup_info.get('install_dirs')
+        if not isinstance(roots, list) or any(
+            not isinstance(root, str) or not re.fullmatch(r'/usr/local/nginx[^/\r\n]*', root)
+            for root in roots
+        ):
+            raise ValueError('Nginx 安装目录清单异常')
+        subdir = backup_info.get('install_subdir', '')
+        if subdir not in ('', 'installs') or (subdir and 'config_copies' not in backup_info):
+            raise ValueError('Nginx 备份布局不完整')
+        install_source = posixpath.join(selected_backup, subdir).rstrip('/')
+        copies = _config_copies(backup_info)
+        for name in copies.values():
+            if run_command(client, f'test -s {shlex.quote(selected_backup + "/" + name)}')[2]:
+                raise ValueError('配置副本缺失或为空：' + name)
+    except ValueError as exc:
+        print_error(str(exc))
+        return
+
     # 确认回滚
     print_warning(f"即将回滚nginx到版本 {backup_info['version']}")
     print_warning("这将覆盖当前的nginx安装")
@@ -493,7 +562,7 @@ def rollback_nginx(client):
         print_info("恢复nginx安装目录...")
         for install_dir in backup_info['install_dirs']:
             dir_name = posixpath.basename(str(install_dir).strip().replace('\\', '/'))
-            output, _, status = run_command(client, f'cp -a {shlex.quote(str(selected_backup))}/{shlex.quote(str(dir_name))}/. {shlex.quote(str(install_dir))}/')
+            output, _, status = run_command(client, f'cp -a {shlex.quote(install_source)}/{shlex.quote(str(dir_name))}/. {shlex.quote(str(install_dir))}/')
             if status != 0:
                 print_error(f"恢复安装目录失败: {install_dir}")
                 return
@@ -501,9 +570,8 @@ def rollback_nginx(client):
     # 恢复配置文件
     if backup_info.get('config_files'):
         print_info("恢复配置文件...")
-        for config_file in backup_info['config_files']:
-            rel_path = config_file.replace('/usr/local/', '')
-            backup_config_path = f"{selected_backup}/conf_{posixpath.basename(str(rel_path).strip().replace('\\', '/'))}"
+        for config_file, name in copies.items():
+            backup_config_path = f"{selected_backup}/{name}"
             output, _, status = run_command(client, f'cp -a {shlex.quote(str(backup_config_path))} {shlex.quote(str(config_file))}')
             if status != 0:
                 print_error(f"恢复配置文件失败: {config_file}")
@@ -546,7 +614,10 @@ def list_nginx_backups(client):
         print_warning("未找到任何nginx备份")
         return
     
-    backup_dirs = output.strip().split('\n')
+    backup_dirs = [p for p in output.splitlines() if re.fullmatch(r'/data/backups/nginx_backup_[\w.-]+', p)]
+    if not backup_dirs:
+        print_error('备份目录异常')
+        return
     print_success(f"找到 {len(backup_dirs)} 个备份:")
     
     for i, backup_dir in enumerate(backup_dirs, 1):
