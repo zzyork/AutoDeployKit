@@ -76,7 +76,7 @@ def _read_redis_password() -> str:
 def install_redis(client, version=None):
     if not version:
         print_error("未获取到 Redis 版本号，无法继续安装")
-        return None
+        return False
 
     print_info("Redis最新发行版为：" + version)
     if confirm_yes_no("是否确定安装？", default=False):
@@ -124,8 +124,9 @@ def install_redis(client, version=None):
         url = "https://download.redis.io/releases/redis-" + version + ".tar.gz"
         remote_path = "/usr/local/src/redis-" + version + ".tar.gz"
 
-        if not remote_download_or_upload(client, url, local_path, remote_path, manifest='redis-hashes'):
-            return None
+        downloaded = remote_download_or_upload(client, url, local_path, remote_path, manifest='redis-hashes')
+        if not downloaded:
+            return downloaded
 
         source_dir = "/usr/local/src/redis-" + version
         config_dir = install_path.rstrip("/") + "/conf"
@@ -163,89 +164,87 @@ def install_redis(client, version=None):
             "chown redis:redis " + shlex.quote(log_parent_dir),
         ]
 
-        cmd_status = 0
         for cmd in cmds:
             output, cmd_status = run_command_live(client, cmd)
-            if cmd_status != 0 :
+            if cmd_status:
                 print_error(f"命令执行失败: {cmd}")
                 print_warning("中止当前操作，返回上一级菜单\n")
-                break
-
-        if cmd_status == 0:
-            redis_config, _, config_status = run_command(client, "cat " + shlex.quote(source_dir + "/redis.conf"))
-            if config_status != 0 or not redis_config:
-                print_error("读取redis.conf模板失败")
-                return None
-
-            config_items = [
-                ("bind", "0.0.0.0"),
-                ("protected-mode", "yes"),
-                ("logfile", log_file),
-                ("dir", data_dir.rstrip("/")),
-                ("requirepass", redis_password),
-            ]
-            try:
-                redis_config = _render_redis_config(redis_config, config_items)
-            except ValueError as e:
-                print_error("redis.conf配置值无效: " + str(e))
-                return None
-
-            upload_text(client, redis_config, config_path)
-
-            _, config_chown_error, config_chown_status = run_command(client, "chown redis:redis " + shlex.quote(config_path))
-            if config_chown_status != 0:
-                print_error("redis.conf属主调整失败")
                 return False
-            _, config_mode_error, config_mode_status = run_command(client, "chmod 600 " + shlex.quote(config_path))
-            if config_mode_status != 0:
-                print_error("redis.conf权限调整失败")
+
+        redis_config, _, config_status = run_command(client, "cat " + shlex.quote(source_dir + "/redis.conf"))
+        if config_status != 0 or not redis_config:
+            print_error("读取redis.conf模板失败")
+            return False
+
+        config_items = [
+            ("bind", "0.0.0.0"),
+            ("protected-mode", "yes"),
+            ("logfile", log_file),
+            ("dir", data_dir.rstrip("/")),
+            ("requirepass", redis_password),
+        ]
+        try:
+            redis_config = _render_redis_config(redis_config, config_items)
+        except ValueError as e:
+            print_error("redis.conf配置值无效: " + str(e))
+            return False
+
+        upload_text(client, redis_config, config_path)
+
+        _, config_chown_error, config_chown_status = run_command(client, "chown redis:redis " + shlex.quote(config_path))
+        if config_chown_status != 0:
+            print_error("redis.conf属主调整失败")
+            return False
+        _, config_mode_error, config_mode_status = run_command(client, "chmod 600 " + shlex.quote(config_path))
+        if config_mode_status != 0:
+            print_error("redis.conf权限调整失败")
+            return False
+        print_success("✓ redis.conf配置完成: " + config_path + "\n")
+
+        binaries = {name: shlex.quote(install_path.rstrip('/') + '/bin/' + name)
+                    for name in ('redis-cli', 'redis-server')}
+        if _version(client, binaries) != version:
+            raise RuntimeError('Redis 服务端与客户端版本不符合安装计划')
+        print_info('Redis 程序版本验证通过：' + version)
+        if confirm_yes_no("\n是否配置systemd守护进程？", default=False):
+            local_path = os.path.join(CONFIG_DIR, "redis", "redis.service")
+            remote_path = "/etc/systemd/system/redis.service"
+            password_env_path = config_dir + "/redis-password.env"
+            upload_text(client, "REDISCLI_AUTH=" + _format_systemd_env_value(redis_password) + "\n",
+                        password_env_path, force=True)
+
+            _, password_chown_error, password_chown_status = run_command(
+                client,
+                "chown redis:redis " + shlex.quote(password_env_path),
+            )
+            if password_chown_status != 0:
+                print_error("Redis密码环境文件属主调整失败: " + (password_chown_error or password_env_path))
                 return False
-            print_success("✓ redis.conf配置完成: " + config_path + "\n")
+            _, password_mode_error, password_mode_status = run_command(
+                client,
+                "chmod 600 " + shlex.quote(password_env_path),
+            )
+            if password_mode_status != 0:
+                print_error("Redis密码环境文件权限调整失败: " + (password_mode_error or password_env_path))
+                return False
 
-            binaries = {name: shlex.quote(install_path.rstrip('/') + '/bin/' + name)
-                        for name in ('redis-cli', 'redis-server')}
-            if _version(client, binaries) != version:
-                raise RuntimeError('Redis 服务端与客户端版本不符合安装计划')
-            print_info('Redis 程序版本验证通过：' + version)
-            if confirm_yes_no("\n是否配置systemd守护进程？", default=False):
-                local_path = os.path.join(CONFIG_DIR, "redis", "redis.service")
-                remote_path = "/etc/systemd/system/redis.service"
-                password_env_path = config_dir + "/redis-password.env"
-                upload_text(client, "REDISCLI_AUTH=" + _format_systemd_env_value(redis_password) + "\n",
-                            password_env_path, force=True)
+            upload_file_with_vars(
+                client,
+                local_path,
+                remote_path,
+                {
+                    "install_path": install_path,
+                    "config_path": config_path,
+                    "password_env_path": password_env_path,
+                },
+            )
 
-                _, password_chown_error, password_chown_status = run_command(
-                    client,
-                    "chown redis:redis " + shlex.quote(password_env_path),
-                )
-                if password_chown_status != 0:
-                    print_error("Redis密码环境文件属主调整失败: " + (password_chown_error or password_env_path))
-                    return None
-                _, password_mode_error, password_mode_status = run_command(
-                    client,
-                    "chmod 600 " + shlex.quote(password_env_path),
-                )
-                if password_mode_status != 0:
-                    print_error("Redis密码环境文件权限调整失败: " + (password_mode_error or password_env_path))
-                    return None
-
-                upload_file_with_vars(
-                    client,
-                    local_path,
-                    remote_path,
-                    {
-                        "install_path": install_path,
-                        "config_path": config_path,
-                        "password_env_path": password_env_path,
-                    },
-                )
-                
-                check_result(run_command_live(client, 'systemctl daemon-reload'))
-                verify_unit(client, 'redis')
-                check_result(run_command_live(client, 'systemctl enable --now redis'))
-                verify_enabled(client, 'redis')
-                verify_started(client, 'redis', (6379,))
-                print_success('Redis 开机自启和端口验证通过')
+            check_result(run_command_live(client, 'systemctl daemon-reload'))
+            verify_unit(client, 'redis')
+            check_result(run_command_live(client, 'systemctl enable --now redis'))
+            verify_enabled(client, 'redis')
+            verify_started(client, 'redis', (6379,))
+            print_success('Redis 开机自启和端口验证通过')
 
     else:
         print_warning(f"返回上一级")
@@ -358,6 +357,7 @@ def backup_redis(client):
         return info
     except Exception as exc:
         print_error(f'Redis 备份失败: {exc}', log_output=False)
+        return False
 
 
 def list_redis_backups(client):
@@ -372,7 +372,7 @@ def list_redis_backups(client):
         return dirs
     except Exception as exc:
         print_error(f'读取 Redis 备份失败: {exc}', log_output=False)
-        return []
+        return False
 
 
 def _restore_commands(info):
@@ -408,7 +408,7 @@ def _restore(client, info):
 def rollback_redis(client):
     dirs = list_redis_backups(client)
     if not dirs:
-        return
+        return dirs
     choice = menu_choice('选择 Redis 备份编号（0 取消）: ',
                          valid_choices=[str(i) for i in range(len(dirs) + 1)], default='0')
     if choice == '0':
@@ -427,8 +427,10 @@ def rollback_redis(client):
             raise ValueError('缺少 install')
         print_warning('回滚前需备份当前文件，供失败时恢复')
         original = backup_redis(client)
-        if not original or original['files'] != files:
-            return
+        if not original:
+            return original
+        if original['files'] != files:
+            raise ValueError('备份期间 Redis 文件路径发生变化')
         for label, info in [('回滚', target), ('失败后恢复', original)]:
             print_info(f"{label} Redis {info['version']}\n" + '\n'.join(_restore_commands(info)) +
                        '\nsystemctl daemon-reload\nsystemctl restart redis.service')
@@ -447,10 +449,11 @@ def rollback_redis(client):
             print_error(f"回滚失败: {exc}，尝试从 {original['backup_dir']} 恢复", log_output=False)
             _restore(client, original)
             print_warning('已恢复并验证回滚前的 Redis 服务')
-            return
+            return False
         print_success(f"Redis 已回滚到 {target['version']}，服务运行中")
     except (Exception, KeyboardInterrupt) as exc:
         print_error(f'Redis 回滚未完成，请核查服务与备份: {exc}', log_output=False)
+        return False
 
 
 def _installed_version(client, binary=None):
@@ -471,7 +474,7 @@ def manage_redis(client):
         stable_version = info
     else:
         print_error(info)
-        return
+        return False
     print_info("Redis最新稳定版为：" + stable_version)
     while True:
         current_version = _installed_version(client)
@@ -496,11 +499,14 @@ def manage_redis(client):
             print("0. 返回/跳过")
             choice = menu_choice("请选择操作编号: ", valid_choices=['1', '2', '3', '0'], default="0")
             if choice == "1":
-                backup_redis(client)
+                if backup_redis(client) is False:
+                    return False
             elif choice == "2":
-                rollback_redis(client)
+                if rollback_redis(client) is False:
+                    return False
             elif choice == "3":
-                list_redis_backups(client)
+                if list_redis_backups(client) is False:
+                    return False
             elif choice == "0":
                 break
             else:

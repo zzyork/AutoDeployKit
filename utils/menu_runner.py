@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from colorama import Fore, Style
 from paramiko import SSHClient
 
-from utils.output import error_count, print_error, print_info, print_warning
+from utils.output import print_error, print_info, print_warning
 
 def run_menu(
     title: str,
@@ -51,7 +51,6 @@ def run_menu(
         for host, args in targets:
             if host:
                 print_info(f"当前操作的服务器：[{host}]")
-            before = error_count()
             try:
                 result = func(*args)
             except Exception as exc:
@@ -62,7 +61,7 @@ def run_menu(
                     detail = str(exc) if clients is None else type(exc).__name__
                     print_error(f"{prefix}执行失败：{detail}")
                 result = False
-            if result is False or error_count() != before:
+            if result is False:
                 failed += 1
         if failed:
             success = False

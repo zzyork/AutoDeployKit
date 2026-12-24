@@ -25,7 +25,7 @@ def manage_hostname(client):
     if new_hostname:
         if not is_valid_hostname(new_hostname):
             print_error("主机名格式非法：仅允许字母、数字、短横线和点，且每段不能以短横线开头或结尾")
-            return None
+            return False
 
         command = f'hostnamectl set-hostname {shlex.quote(new_hostname)}'
         if not confirm_yes_no(change_preview(client, '确认修改主机名？', command), default=False):

@@ -199,7 +199,7 @@ def add_dnf_repo(client):
         return
     if not is_valid_repo_name(repo_name):
         print_error("dnf源名称非法：仅允许字母、数字、下划线、点和短横线，且不能包含 '..'")
-        return
+        return False
     
     repo_url = input(Fore.MAGENTA + "请输入dnf源URL: " + Fore.RESET).strip()
     if not repo_url:
@@ -207,28 +207,28 @@ def add_dnf_repo(client):
         return
     if not is_valid_repo_value(repo_url):
         print_error("dnf源URL非法：不允许空白、换行或不受支持的协议")
-        return
+        return False
     
     enabled = input(Fore.MAGENTA + "是否启用此dnf源? (1/0) [默认1]: " + Fore.RESET).strip()
     if not enabled:
         enabled = "1"
     if enabled not in {"0", "1"}:
         print_error("enabled 只能为 0 或 1")
-        return
+        return False
     
     gpgcheck = input(Fore.MAGENTA + "是否启用GPG检查? (1/0) [默认0]: " + Fore.RESET).strip()
     if not gpgcheck:
         gpgcheck = "0"
     if gpgcheck not in {"0", "1"}:
         print_error("gpgcheck 只能为 0 或 1")
-        return
+        return False
     
     gpgkey = input(Fore.MAGENTA + "请输入GPG密钥URL (可选): " + Fore.RESET).strip()
     if not gpgkey:
         gpgkey = ""
     elif not is_valid_repo_value(gpgkey):
         print_error("GPG密钥URL非法：不允许空白、换行或不受支持的协议")
-        return
+        return False
     
     # 准备变量
     variables = {
@@ -281,7 +281,8 @@ def manage_dnf_repos(client):
         choice = menu_choice("请选择操作编号: ", valid_choices=['1', '2', '0'], default="0")
 
         if choice == "1":
-            add_dnf_repo(client)
+            if add_dnf_repo(client) is False:
+                return False
         elif choice == "2":
             repo_names = list(repos.keys())
             print_info("repo列表：")
@@ -297,7 +298,8 @@ def manage_dnf_repos(client):
                 print_warning("请输入有效的编号")
                 continue
             if 0 <= index < len(repo_names):
-                modify_dnf_repo_url(client, repo_names[index], repos)
+                if modify_dnf_repo_url(client, repo_names[index], repos) is False:
+                    return False
             else:
                 print_warning("无效的编号")
         elif choice == "0":
@@ -306,6 +308,12 @@ def manage_dnf_repos(client):
             print_warning("无效选项，请重新输入")
 
 def manage_packages(client):
+    actions = {
+        "1": upgrade_packages,
+        "2": install_base_deps,
+        "3": install_base_tools,
+        "4": manage_dnf_repos,
+    }
     while True:
         print("==========软件包管理选项==========")
         print("1. 升级所有软件包")
@@ -314,17 +322,9 @@ def manage_packages(client):
         print("4. 管理dnf源")
         print("0. 返回")
 
-        choice = menu_choice("请选择操作编号: ", valid_choices=['1', '2', '3', '4', '0'], default="0")
+        choice = menu_choice("请选择操作编号: ", valid_choices=[*actions, '0'], default="0")
 
-        if choice == "1":
-            upgrade_packages(client)
-        elif choice == "2":
-            install_base_deps(client)
-        elif choice == "3":
-            install_base_tools(client)
-        elif choice == "4":
-            manage_dnf_repos(client)
-        elif choice == "0":
+        if choice == "0":
             break
-        else:
-            print_warning("无效选项，请重新输入")
+        if actions[choice](client) is False:
+            return False

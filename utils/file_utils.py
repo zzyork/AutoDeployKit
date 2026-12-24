@@ -1,7 +1,7 @@
 import gzip
 import lzma
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 import stat
@@ -15,11 +15,13 @@ import tempfile
 import time
 from pathlib import Path
 from string import Template
+from urllib.parse import urlsplit
 import hashlib
 import difflib
 from datetime import datetime, timezone
 
 import requests
+from packaging.version import Version
 from paramiko import SSHClient, SSHException
 from utils.choice import confirm_yes_no
 from utils.output import _sensitive, print_error, print_info, print_success, print_warning
@@ -477,9 +479,9 @@ def download_and_upload(
 def remote_download_or_upload(
     client: SSHClient, url: str, local_path: str | Path, remote_path: str,
     failure_message: str = "本地上传也失败，中止安装", *,
-    wget_args: Sequence[str] = (), expected_sha256: str | None = None, manifest: str | None = None,
-) -> bool:
-    """远程下载最多等待 300 秒，超时或失败后本地下载并上传。"""
+    expected_sha256: str | None = None, manifest: str | None = None,
+) -> bool | None:
+    """下载成功返回 True，失败返回 False，取消下载返回 None。"""
     if not posixpath.isabs(str(remote_path)):
         raise ValueError('下载目标必须是绝对路径')
     try:
@@ -507,7 +509,7 @@ def remote_download_or_upload(
         return False
     log_path = remote_tmp_path + ".log"
     command = shlex.join([
-        "wget", "--tries=1", "--timeout=30", *wget_args, "-o", log_path,
+        "wget", "--tries=1", "--timeout=30", "-o", log_path,
         "-O", remote_tmp_path, "--", str(url),
     ])
     # ponytail: 不终止远程进程；输出和日志隔离，下载成功后再独占发布。
@@ -517,7 +519,7 @@ def remote_download_or_upload(
         print_error('下载参数可能包含敏感信息，取消远程下载')
         return False
     if not confirm_yes_no(change_preview(client, '确认下载到暂存文件？', command), default=False):
-        return False
+        return None
     started = time.monotonic()
     try:
         _, wget_status = run_command_live(client, command, timeout_seconds=300, use_pty=False)
@@ -571,48 +573,17 @@ def upload_file_with_vars(
 
 
 def compare_file_content(client: SSHClient, filepath: str | Path, remote_path: str) -> str:
-    """比较本地文件和远程文件的内容差异，返回远程文件相对于本地文件多出来或缺少的内容"""
-    try:
-        with open(filepath, 'r', encoding='utf-8') as f:
-            local_content = f.read()
-        
-        output, _, _ = run_command(client, f"cat {remote_path}")
-        remote_content = output
-        
-        local_lines = [line for line in local_content.splitlines() if line.strip()]
-        remote_lines = [line for line in remote_content.splitlines() if line.strip()]
-        
-        diff = list(difflib.unified_diff(
-            local_lines, 
-            remote_lines, 
-            fromfile=f"local:{filepath}",
-            tofile=f"remote:{remote_path}",
-            lineterm=''
-        ))
-        
-        if not diff:
-            return "文件内容完全相同"
-        
-        result_lines = []
-        for line in diff:
-            if line.startswith('+++') or line.startswith('---') or line.startswith('@@'):
-                continue
-            elif line.startswith('+'):
-                result_lines.append(f"远程文件多出: {line[1:]}")
-            elif line.startswith('-'):
-                result_lines.append(f"远程文件缺少: {line[1:]}")
-            elif line.startswith(' '):
-                continue
-        
-        if not result_lines:
-            return "文件内容完全相同"
-        
-        return '\n'.join(result_lines)
-        
-    except FileNotFoundError:
-        return f"本地文件不存在: {filepath}"
-    except Exception as e:
-        return f"比较文件内容时出错: {str(e)}"
+    """返回忽略空行的远程到本地差异，读取失败时中止。"""
+    local = Path(filepath).read_text(encoding='utf-8')
+    remote = ''
+    if not _missing(client, remote_path, False):
+        remote = check_result(run_command(client, f'cat -- {shlex.quote(remote_path)}', strip_output=False))[0]
+    return '\n'.join(difflib.unified_diff(
+        [line for line in remote.splitlines() if line.strip()],
+        [line for line in local.splitlines() if line.strip()],
+        fromfile=remote_path, tofile=str(filepath), lineterm='',
+    ))
+
 
 def get_stable_version(url: str, prefix: str = "") -> tuple[int, str]:
     """从网页或 GitHub API 中提取最新稳定版本号。
@@ -620,129 +591,75 @@ def get_stable_version(url: str, prefix: str = "") -> tuple[int, str]:
     返回值保持历史兼容：成功返回 ``(0, version)``，失败返回 ``(1, error_message)``。
     ``prefix`` 可用于限定版本前缀，例如 ``"1.28."`` 或 ``"8.0."``。
     """
-    normalized_prefix = (prefix or "").strip().lstrip("v")
+    normalized_prefix = (prefix or "").strip().removeprefix("v").rstrip(".")
 
-    def _version_matches_prefix(version: str) -> bool:
-        if not normalized_prefix:
-            return True
-        return version.startswith(normalized_prefix)
-
-    def _is_prerelease(version: str) -> bool:
-        return bool(re.search(r"(?:^|[._-])(alpha|beta|rc|preview|dev|nightly|snapshot)(?:[._-]?\d*)?$", version, re.I))
-
-    def _version_key(version: str):
-        version = version.strip().lstrip("v").replace("_", ".")
-        version = re.sub(r"[+-].*$", "", version)
-
-        # OpenSSH/OpenSSL 风格：9.9p2、1.1.1w
-        parts = []
-        for token in re.findall(r"\d+|[a-z]+", version, re.I):
-            if token.isdigit():
-                parts.append(int(token))
-            else:
-                # 字母后缀按自然顺序排序：a < b < ... < w
-                parts.extend(ord(ch.lower()) - ord("a") + 1 for ch in token)
-        return tuple(parts) if parts else (-1,)
-
-    def _extract_versions(text: str) -> list[str]:
-        candidates = set()
-        patterns = [
-            r"(?<![\w.])jdk(8u\d+-b\d+)(?![\w.])",
-            r"(?<![\w.])v?(\d+\.\d+\.\d+\+\d+)(?=$|[^\w.]|\.(?:tar|tgz|zip|gz|xz|bz2)\b)",
-            r"(?<![\w.])v?(\d+\.\d+\.\d+(?:p\d+)?[a-z]?)(?=$|[^\w.]|\.(?:tar|tgz|zip|gz|xz|bz2)\b)",
-            r"(?<![\w.])v?(\d+\.\d+(?:p\d+)?[a-z]?)(?![\w.])",
-            r"(?<![\w])v?(\d+_\d+_\d+[a-z]?)(?![\w])",
-        ]
-        for pattern in patterns:
-            for match in re.findall(pattern, text or "", re.I):
-                version = match.strip().lstrip("v").replace("_", ".")
-                if _version_matches_prefix(version) and not _is_prerelease(version):
-                    candidates.add(version)
-        return sorted(candidates, key=_version_key, reverse=True)
-
-    def _request(url_: str) -> requests.Response:
-        headers = {"User-Agent": "AutoDeployKit/version-checker"}
-        if "api.github.com" in url_:
-            headers["Accept"] = "application/vnd.github+json"
-            token = os.getenv("GITHUB_TOKEN")
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
-
-        last_error = None
-        for timeout in ((3, 8), (5, 15)):
-            try:
-                response = requests.get(url_, headers=headers, timeout=timeout)
-                if response.status_code == 403 and "api.github.com" in url_:
-                    remaining = response.headers.get("X-RateLimit-Remaining")
-                    reset = response.headers.get("X-RateLimit-Reset")
-                    if remaining == "0" and reset:
-                        wait_s = max(0, int(reset) - int(time.time()))
-                        raise RuntimeError(f"GitHub API 触发限流：请在 {wait_s}s 后再试，或配置 GITHUB_TOKEN 提升额度")
-                response.raise_for_status()
-                return response
-            except Exception as e:
-                last_error = e
-        raise RuntimeError(last_error)
+    github = urlsplit(url).hostname == 'api.github.com'
+    headers = {"User-Agent": "AutoDeployKit/version-checker"}
+    if github:
+        headers["Accept"] = "application/vnd.github+json"
+        if token := os.getenv("GITHUB_TOKEN"):
+            headers["Authorization"] = f"Bearer {token}"
 
     try:
-        response = _request(url)
-
-        if "api.github.com" in url:
-            data = response.json()
-            if isinstance(data, dict):
-                items = data.get("items") or data.get("releases") or data.get("tags") or []
-            else:
-                items = data
-            content = " ".join(
-                str(item.get("name") or item.get("tag_name") or "")
-                for item in items
-                if isinstance(item, dict)
-            )
-        else:
-            content = response.text
-    except Exception as e:
+        response = requests.get(url, headers=headers, timeout=(5, 15))
+        if github and response.status_code == 403 and response.headers.get('X-RateLimit-Remaining') == '0':
+            return 1, 'GitHub API 触发限流，请稍后再试或配置 GITHUB_TOKEN 提升额度'
+        response.raise_for_status()
+        data = response.json() if github else None
+    except (requests.RequestException, ValueError) as e:
         return 1, f"获取版本信息失败: {e}"
 
-    # Nginx 官网下载页有明确的 Stable version 区块，优先使用，避免 Mainline/Legacy version 干扰。
-    if "nginx.org/en/download.html" in url:
-        stable_block_match = re.search(
-            r"Stable\s+version(?P<block>.*?)(?:Legacy\s+versions|Source\s+Code|Pre-Built\s+Packages|$)",
-            content,
-            re.I | re.S,
-        )
-        stable_block = stable_block_match.group("block") if stable_block_match else content
-        stable_versions = [
-            version
-            for version in _extract_versions(stable_block)
-            if _version_matches_prefix(version)
+    if github:
+        if not isinstance(data, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get('name'), str) for item in data
+        ):
+            return 1, 'GitHub 标签列表格式错误'
+        candidates = [
+            item['name'].removeprefix('v') for item in data
+            if re.fullmatch(r'v?\d+\.\d+\.\d+', item['name'])
         ]
-        if stable_versions:
-            return 0, stable_versions[0]
-
-    if "mysql-8.0-relnotes-en/" in url:
+    elif "mysql-8.0-relnotes-en/" in url:
         # 发布记录也包含内部版和未发布版；只接受日期后直接闭合的正式发布标题。
-        releases = []
+        candidates = []
         today = datetime.now(timezone.utc).date()
         for version, date in re.findall(
             r"Changes\s+in\s+MySQL\s+(8\.0\.\d+)\s*\(\s*(\d{4}-\d{2}-\d{2})\s*\)",
-            content, re.I,
+            response.text, re.I,
         ):
             try:
                 released = datetime.strptime(date, "%Y-%m-%d").date()
             except ValueError:
                 continue
-            if released <= today and _version_matches_prefix(version):
-                releases.append(version)
-        if not releases:
-            return 1, "未找到符合版本前缀的 MySQL 8.0 已公开发布稳定版本"
-        return 0, max(releases, key=_version_key)
+            if released <= today:
+                candidates.append(version)
+    else:
+        content = response.text
+        if 'nginx.org/en/download.html' in url and not normalized_prefix:
+            stable = re.search(
+                r'\bStable\s+version\b(.*?)(?:Legacy\s+versions|Source\s+Code|Pre-Built\s+Packages|$)',
+                content, re.I | re.S,
+            )
+            if not stable:
+                return 1, '未找到 Nginx 稳定版本区块'
+            content = stable.group(1)
+        if 'download.redis.io/releases/' in url:
+            candidates = re.findall(r'redis-([0-9]+[.][0-9]+[.][0-9]+)[.]tar[.]gz', content)
+        elif 'download.docker.com/linux/static/' in url:
+            candidates = re.findall(r'docker-([0-9]+[.][0-9]+[.][0-9]+)[.]tgz', content)
+        else:
+            candidates = re.findall(
+                r'(?<![\w.])v?(\d+\.\d+\.\d+)(?=\.tar\.|[^\w.+-]|$)', content,
+            )
 
-    versions = _extract_versions(content)
+    versions = [
+        v for v in candidates
+        if not normalized_prefix or (v + '.').startswith(normalized_prefix + '.')
+    ]
     if not versions:
-        prefix_tip = f"前缀为 {normalized_prefix} 的" if normalized_prefix else "可用"
-        return 1, f"未找到{prefix_tip}稳定版本"
-
-    return 0, versions[0]
+        if 'mysql-8.0-relnotes-en/' in url:
+            return 1, '未找到符合版本前缀的 MySQL 8.0 已公开发布稳定版本'
+        return 1, f'未找到符合前缀 {normalized_prefix} 的稳定版本' if normalized_prefix else '未找到可用稳定版本'
+    return 0, max(versions, key=Version)
 
 
 def get_eol_date(software: str, version: str) -> str:

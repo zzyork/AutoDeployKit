@@ -97,7 +97,7 @@ def optimize_vimrc(client):
     local_vimrc_path = os.path.join(CONFIG_DIR, "linux", ".vimrc")
     if not os.path.exists(local_vimrc_path):
         print_error(f"本地 .vimrc 文件不存在，请检查 {local_vimrc_path}")
-        return
+        return False
 
     # 先用 md5 判断是否需要覆盖
     local_md5 = get_local_md5(local_vimrc_path)
@@ -119,7 +119,7 @@ def disable_selinux(client):
 
     if code or err or selinux_status not in ["enforcing", "permissive", "disabled"]:
         print_error("无法确定 SELinux 状态，跳过处理")
-        return
+        return False
 
     print_info(f"当前 SELinux 状态：{selinux_status}")
     if selinux_status == "disabled":

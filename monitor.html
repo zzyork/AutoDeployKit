@@ -96,6 +96,7 @@
                 const response = await fetch(API_URL, {
 
                     method: "POST",
+                    signal: AbortSignal.timeout(10000),
 
                     headers: {
                         "Content-Type": "application/json"
@@ -150,19 +151,13 @@
 
                 message.innerHTML = "监控接口无法访问：" + e.message;
 
+            } finally {
+                time.textContent = "最后检测：" + new Date().toLocaleString();
+                setTimeout(checkApi, 5000);
             }
-
-            time.innerHTML =
-                "最后检测：" + new Date().toLocaleString();
-
         }
 
         checkApi();
-
-        /*
-         * 每5秒检查一次
-         */
-        setInterval(checkApi, 5000);
 
     </script>
 

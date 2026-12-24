@@ -33,7 +33,7 @@ def system_resources(client, filename, config=None, alerts=None):
 
     disks_usage, err, status = run_command(
         client,
-        "df -hT | grep -E \"ext4|xfs|挂载点|Mounted\" | awk '{print $7,$3,$4,$5,$6}'",
+        "df -h -x tmpfs -x devtmpfs -x squashfs --output=target,size,used,avail,pcent",
     )
     if status != 0 or err or not disks_usage.strip():
         errors.append("磁盘使用率：" + (err.strip() or f"退出码 {status}"))
@@ -109,11 +109,11 @@ def system_resources(client, filename, config=None, alerts=None):
         f.write(f"{top_mem_procs.strip()}\n" if top_mem_procs.strip() else "无\n")
         f.write("```\n\n")
 
-        rows = [line.split() for line in disks_usage.strip().splitlines() if line.strip()]
-        if len(rows) < 2:
+        body = [line.rsplit(None, 4) for line in disks_usage.splitlines()[1:] if line.strip()]
+        if not body:
             errors.append('磁盘使用率：缺少数据')
         else:
-            header, *body = rows
+            header = ['挂载点', '容量', '已用', '可用', '使用率']
             f.write("### 磁盘使用率\n\n")
             f.write("| " + " | ".join(header) + " |\n")
             f.write("| " + " | ".join(["---"] * len(header)) + " |\n")

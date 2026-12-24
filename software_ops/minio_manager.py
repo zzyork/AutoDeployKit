@@ -43,7 +43,7 @@ def _install_minio(client):
             data_dir = default_data_dir
         if any(not re.fullmatch(r'(?:/[\w.+-]+)+/?', p) or '..' in p.split('/') for p in (install_path, data_dir)):
             print_error('请输入有效的绝对目录')
-            return
+            return False
         _checked(client, "mkdir -- " + install_path)
         _checked(client, "mkdir -- " + install_path + "/bin")
         print_success('MinIO 程序目录已就绪：' + install_path)
@@ -60,7 +60,7 @@ def _install_minio(client):
                 _checked(client, create)
             elif status:
                 print_error('MinIO 用户或组查询失败：' + query)
-                return
+                return False
         _checked(client, "chown minio:minio " + install_path)
         _checked(client, "chown minio:minio " + data_dir)
         print_success("创建minio用户完成。\n")
@@ -73,9 +73,9 @@ def _install_minio(client):
 
         # 现用镜像同版本 .sha256sum，更新版本时一并核对。
         digest = '53e2a2cb16c5366ea6fbbc479c19ddb4c6a0948273e752f740fb1fbf27bb817c'
-        if not remote_download_or_upload(client, url, local_path, remote_path, expected_sha256=digest):
-            print_error('MinIO 安装包获取失败')
-            return None
+        downloaded = remote_download_or_upload(client, url, local_path, remote_path, expected_sha256=digest)
+        if not downloaded:
+            return downloaded
 
         cmds = [
             "cp -r " + remote_path + " " + install_path + "/bin/minio",
@@ -87,11 +87,11 @@ def _install_minio(client):
             if cmd_status != 0 :
                 print_error(f"\n命令执行失败: {cmd}")
                 print_warning("中止当前操作，返回上一级菜单\n")
-                return
+                return False
         version = _checked(client, install_path + '/bin/minio --version')
         if stable_version not in version:
             print_error('MinIO 版本验证失败')
-            return
+            return False
         _checked(client, f'ln -sT {install_path}/bin/minio /usr/local/bin/minio')
         print_success('MinIO 程序安装完成：' + stable_version)
 
@@ -104,7 +104,7 @@ def _install_minio(client):
             variables = {'MINIO_DATA_DIR': data_dir, 'MINIO_USERNAME': minio_username, 'MINIO_PASSWORD': minio_password}
             if upload_file_with_vars(client, local_path, remote_path, variables, force=True) is False:
                 print_error('配置文件上传失败：' + remote_path)
-                return
+                return False
             _checked(client, "chown minio:minio " + install_path + "/minio.conf")
             print_success("minio.conf文件配置完成\n")
         else:
@@ -117,10 +117,10 @@ def _install_minio(client):
             variables = {'MINIO_INSTALL_PATH': install_path}
             if upload_file_with_vars(client, local_path, remote_path, variables, force=True) is False:
                 print_error('配置文件上传失败：' + remote_path)
-                return
+                return False
             if run_command_live(client, 'systemctl daemon-reload')[1]:
                 print_error('MinIO 服务文件已上传，daemon-reload 失败')
-                return
+                return False
             verify_unit(client, 'minio')
             print_success('systemd 守护进程配置完成')
 
@@ -129,14 +129,14 @@ def _install_minio(client):
         if confirm_yes_no("是否配置systemd守护进程自启？", default=False):
             if run_command_live(client, 'systemctl enable minio')[1]:
                 print_error('MinIO 开机自启配置失败')
-                return
+                return False
             verify_enabled(client, 'minio')
             print_success('MinIO 开机自启配置完成')
 
         if confirm_yes_no("是否启动Minio服务？"):
             if run_command_live(client, 'systemctl start minio')[1]:
                 print_error('MinIO 服务启动失败')
-                return
+                return False
             verify_started(client, 'minio', (9000, 9001))
             print_success('Minio服务启动完成')
 
@@ -146,25 +146,25 @@ def _install_minio(client):
             return
         if status or state.strip() != 'active':
             print_error('firewalld 状态查询异常，端口配置未执行')
-            return
+            return False
         if not confirm_yes_no('是否添加 9000/tcp、9001/tcp 永久放行规则？'):
             print_warning('已跳过防火墙配置')
             return
         for port in (9000, 9001):
             if run_command(client, f'firewall-cmd --permanent --add-port={port}/tcp')[2]:
                 print_error(f'{port}/tcp 永久规则添加失败，后续操作及 reload 未执行')
-                return
+                return False
             print_info(f'{port}/tcp 永久规则已添加，尚未重载')
         if not confirm_yes_no('是否执行 firewall-cmd --reload 加载全部永久配置？'):
             print_warning('永久规则已添加，已跳过重载')
             return
         if run_command(client, 'firewall-cmd --reload')[2]:
             print_error('两条永久规则已添加，reload 失败，运行时放行未确认')
-            return
+            return False
         for port in (9000, 9001):
             if run_command(client, f'firewall-cmd --query-port={port}/tcp')[2]:
                 print_error(f'防火墙已重载，{port}/tcp 运行时放行验证失败')
-                return
+                return False
         print_success('已开放9000和9001端口')
     else:
         print_warning('已跳过安装')

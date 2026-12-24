@@ -63,13 +63,10 @@ def check_and_optimize_sysctl(client):
     local_path = DEFAULT_SYSCTL_LOCAL
     if not os.path.exists(local_path):
         print_error("默认配置文件不存在：config/linux/sysctl.conf")
-        return
+        return False
 
-    # 使用文件内容对比
-    diff_result = compare_file_content(client, local_path, "/etc/sysctl.conf")
-    
-    # 判断差异
-    if diff_result == "文件内容完全相同":
+    diff_result = compare_file_content(client, local_path, SYSCTL_FILE)
+    if not diff_result:
         print_success("当前 /etc/sysctl.conf 与默认模板完全一致")
         return
 
@@ -88,8 +85,9 @@ def check_and_optimize_sysctl(client):
         print_success("sysctl 参数应用成功")
     else:
         print_error("sysctl -p 执行失败")
+        return False
 
 def kernel_optimize(client):
     print(Fore.BLUE + "\n=== 系统内核参数调优 ===")
     check_and_optimize_limits(client)
-    check_and_optimize_sysctl(client)
+    return check_and_optimize_sysctl(client)

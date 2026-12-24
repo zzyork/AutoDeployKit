@@ -225,7 +225,7 @@ def _collect(client, version, env, previous=None):
     )
     choice = menu_choice("请选择：", ["1", "2", "3"], default=default_scope)
     if not choice:
-        raise ValueError("已取消安装")
+        return None
     values["host"] = "127.0.0.1"
     if choice == "2":
         if not env["addresses"]:
@@ -542,6 +542,8 @@ def install_elasticsearch(client, *, latest=False):
         values = None
         while True:
             values = _collect(client, version, env, values)
+            if values is None:
+                return
             _preflight(client, values)
             config, heap, unit = _render(values)
             print_info(f"版本：{version}\n下载：{url}\nSHA-512：{digest}")
@@ -566,6 +568,7 @@ def install_elasticsearch(client, *, latest=False):
     except (ValueError, RuntimeError, OSError, requests.RequestException, TimeoutError) as exc:
         print_error(f"Elasticsearch 安装中止：{exc}")
         print_warning("已完成的修改会保留；不会自动删除、停止、覆盖已有安装或回滚。")
+        return False
 
 
 def _health(client, values, expected=None):
@@ -679,7 +682,8 @@ def manage_elasticsearch(client):
             return
         try:
             if choice in ("1", "2"):
-                install_elasticsearch(client, latest=choice == "2")
+                if install_elasticsearch(client, latest=choice == "2") is False:
+                    return False
             elif choice == "3":
                 _environment(client)
             elif choice == "4":
@@ -700,3 +704,4 @@ def manage_elasticsearch(client):
                 _logs(client)
         except (ValueError, RuntimeError, OSError, KeyError, IndexError, TimeoutError) as exc:
             print_error(str(exc))
+            return False

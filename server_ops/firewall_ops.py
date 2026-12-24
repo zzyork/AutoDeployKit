@@ -53,6 +53,7 @@ def manage_firewalld(client):
                     print_success("firewalld 已配置开机自启")
                 else:
                     print_error("配置 firewalld 开机自启失败")
+                    return False
         else:
             print_warning("保留 firewalld 当前状态")
 
@@ -60,11 +61,11 @@ def list_rules(client):
     services, _, status = run_command(client, "firewall-cmd --list-services")
     if status != 0:
         print_error("获取防火墙服务列表失败")
-        return None
+        return False
     ports, _, status = run_command(client, "firewall-cmd --list-ports")
     if status != 0:
         print_error("获取防火墙端口列表失败")
-        return None
+        return False
     print_info("当前防火墙已开放的服务：")
     print(services.strip() + "\n" if services.strip() else "无")
     print_info("当前防火墙已开放的端口：")
@@ -98,7 +99,7 @@ def add_rules(client):
     services, _, status = run_command(client, "firewall-cmd --get-services")
     if status != 0:
         print_error("获取防火墙服务列表失败")
-        return
+        return False
     services_list = services.split()
     while True:
         rules = re.findall(
@@ -115,13 +116,13 @@ def add_rules(client):
             continue
         if not is_valid_port_rule(rule if "/" in rule else f"{rule}/tcp"):
             print_error(f"端口或服务 {rule} 非法：服务必须已定义，端口范围为 1-65535，协议为 tcp/udp")
-            return
+            return False
 
     zone, _, status = run_command(client, "firewall-cmd --get-default-zone")
     zone = zone.strip()
     if status != 0 or not is_valid_service_name(zone):
         print_error("获取默认防火墙 zone 失败，取消添加")
-        return
+        return False
     commands = []
     protocol = None
     for rule in dict.fromkeys(rules):
@@ -140,7 +141,7 @@ def add_rules(client):
         if rule in services_list:
             if not is_valid_service_name(rule):
                 print_error("服务名格式非法，取消整批操作")
-                return
+                return False
             option = "service"
         else:
             if "/" not in rule:
@@ -168,7 +169,7 @@ def add_rules(client):
         _, status = run_command_live(client, command)
         if status != 0:
             print_error(f"添加失败：{command}；此前成功 {index - 1} 项，已保留永久配置，未自动重载")
-            return
+            return False
         print_success(f"已添加永久规则：{command}")
 
     print_info("拟执行：firewall-cmd --reload；将所有永久配置应用到运行时，包括已有未应用的更改")
@@ -176,9 +177,9 @@ def add_rules(client):
         _, status = run_command_live(client, "firewall-cmd --reload")
         if status != 0:
             print_error("防火墙重载失败；永久规则已添加，请检查运行时状态")
-            return
+            return False
         print_success("防火墙重载完成\n")
-        list_rules(client)
+        return list_rules(client)
     else:
         print_info("永久规则已添加，尚未重载应用到运行时")
 

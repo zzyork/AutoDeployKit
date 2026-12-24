@@ -3,6 +3,7 @@ import re
 
 from colorama import Fore
 
+from monitor_ops import require_amd64
 from utils.file_utils import CONFIG_DIR, get_stable_version, upload_file_with_vars, remote_download_or_upload
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command
@@ -27,11 +28,12 @@ def _install_prometheus(client):
         return
     if status != 127:
         print_error('Prometheus 版本检测失败')
-        return
+        return False
+    require_amd64(run_command(client, 'uname -m'))
     status, stable_version = get_stable_version("https://api.github.com/repos/prometheus/prometheus/tags?page=1&per_page=5")
     if status or not re.fullmatch(r'\d+\.\d+\.\d+', stable_version):
         print_error('获取 Prometheus 版本失败：' + stable_version)
-        return
+        return False
     print_info("Prometheus最新发行版为：" + stable_version)
     if not confirm_yes_no("是否安装？", default=False):
         print_warning("→ 已跳过安装")
@@ -48,7 +50,7 @@ def _install_prometheus(client):
         data_dir = default_data_dir
     if any(not re.fullmatch(r'(?:/[\w.+-]+)+/?', p) or '..' in p.split('/') for p in (install_path, data_dir)):
         print_error('请输入有效的绝对目录')
-        return
+        return False
     print_info("Prometheus数据目录: " + data_dir)
 
     print_info("开始安装Prometheus " + stable_version + "......\n")
@@ -58,9 +60,9 @@ def _install_prometheus(client):
     url = "https://github.com/prometheus/prometheus/releases/download/v" + stable_version + "/prometheus-" + stable_version + ".linux-amd64.tar.gz"
     remote_path = "/usr/local/src/prometheus-" + stable_version + ".linux-amd64.tar.gz"
 
-    if not remote_download_or_upload(client, url, local_path, remote_path, manifest='sha256sums.txt'):
-        print_error('Prometheus 安装包获取失败')
-        return None
+    downloaded = remote_download_or_upload(client, url, local_path, remote_path, manifest='sha256sums.txt')
+    if not downloaded:
+        return downloaded
 
     cmds = [
         "mkdir " + install_path,
@@ -70,11 +72,11 @@ def _install_prometheus(client):
     for cmd in cmds:
         if run_command(client, cmd)[2]:
             print_error(f'Prometheus 安装失败：{cmd}')
-            return
+            return False
     output, err, status = run_command(client, install_path + '/prometheus --version')
     if status:
         print_error('Prometheus 安装版本验证失败')
-        return
+        return False
     verify_version(output or err, stable_version)
     for name in ('prometheus', 'promtool'):
         if run_command(client, f'ln -sT {install_path}/{name} /usr/local/bin/{name}')[2]:
@@ -85,15 +87,15 @@ def _install_prometheus(client):
             raise RuntimeError('Prometheus 配置检查失败')
         if run_command(client, 'mkdir -p ' + data_dir)[2]:
             print_error('创建 Prometheus 数据目录失败：' + data_dir)
-            return
+            return False
         variables = {'PROMETHEUS_INSTALL_PATH': install_path, 'PROMETHEUS_DATA_PATH': data_dir}
         if upload_file_with_vars(client, os.path.join(CONFIG_DIR, 'prometheus', 'prometheus.service'),
                                  '/etc/systemd/system/prometheus.service', variables, force=True) is False:
             print_error('Prometheus 服务文件上传失败')
-            return
+            return False
         if run_command(client, 'systemctl daemon-reload')[2]:
             print_error('Prometheus 服务文件已上传，daemon-reload 失败')
-            return
+            return False
         verify_unit(client, 'prometheus')
         print_success('systemd 守护进程配置完成')
     else:
@@ -103,13 +105,13 @@ def _install_prometheus(client):
     if confirm_yes_no("是否配置开机自启动？", default=False):
         if run_command(client, 'systemctl enable prometheus')[2]:
             print_error('Prometheus 开机自启动配置失败')
-            return
+            return False
         verify_enabled(client, 'prometheus')
         print_success('开机自启动配置完成')
     if confirm_yes_no("是否启动Prometheus服务？", default=False):
         if run_command(client, 'systemctl start prometheus')[2]:
             print_error('Prometheus 服务启动失败')
-            return
+            return False
         verify_started(client, 'prometheus', (9090,))
         print_success('Prometheus服务启动完成')
 

@@ -53,7 +53,7 @@
 | `monitor_ops/main.py:run` | `monitor_ops` | 监控管理菜单 |
 | `server_check/main.py:run` | `server_check` | 并发巡检、写入报告并汇总成功、失败和部分完成主机 |
 | `scripts/get-pip.py` | Python 直接调用 | pip 安装引导脚本 |
-| `scripts/server_check_offline.sh` | Shell 直接调用 | 离线巡检、敏感日志过滤和独立报告发布 |
+| `scripts/server_check_offline.sh` | Shell 直接调用 | 离线巡检、默认 Docker 上下文与多文件系统检查、敏感日志过滤和独立报告发布 |
 | `scripts/check_nginx_cve_2026_42945.py:main` | Python 直接调用 | Nginx CVE 检查 |
 | `scripts/generate_nginx_vulnerability_report.py:main` | Python 直接调用 | 生成 Nginx 漏洞报告 |
 
@@ -118,7 +118,7 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `middleware_ops/main.py` | 注册中间件菜单 | `operations`、`run` |
-| `middleware_ops/nginx_manager.py` | Nginx 版本检测、配置冲突预检、语法与服务验证、安装、升级、多版本配置备份与回滚 | `install_nginx`、`upgrade_nginx`、`backup_nginx`、`rollback_nginx`、`list_nginx_backups`、`manage_nginx` |
+| `middleware_ops/nginx_manager.py` | Nginx 版本检测、配置冲突预检、语法与服务验证、安装、备份前置的升级、配置迁移与服务文件回滚校验 | `install_nginx`、`upgrade_nginx`、`backup_nginx`、`rollback_nginx`、`list_nginx_backups`、`manage_nginx` |
 | `middleware_ops/mysql_manager.py` | MySQL 服务端版本检测、专用目录安装、初始化与配置复核、服务与端口验证、程序和配置备份与分项离线恢复 | `get_mysql_server_version`、`install_mysql`、`backup_mysql`、`rollback_mysql`、`list_mysql_backups`、`manage_mysql` |
 | `middleware_ops/redis_manager.py` | Redis 发行摘要校验、安装、双端版本和监听进程检测、备份、回滚；密码掩码输入与受限配置传输 | `_read_redis_password`、`install_redis`、`backup_redis`、`rollback_redis`、`list_redis_backups`、`manage_redis` |
 | `middleware_ops/rabbitmq_manager.py` | RabbitMQ 与 Erlang 固定摘要校验、安装、版本、服务与端口连通性检测、程序和服务配置备份回滚 | `install_rabbitmq`、`upgrade_rabbitmq`、`backup_rabbitmq`、`rollback_rabbitmq`、`list_rabbitmq_backups`、`manage_rabbitmq` |
@@ -134,7 +134,7 @@
 | `monitor_ops/node_exporter.py` | node-exporter 安装与发行校验、已有安装的独立服务配置、自启、端口归属和指标检查 | `install_node_exporter`、`manage_node_exporter` |
 | `monitor_ops/mysql_exporter.py` | mysqld-exporter 发行清单校验、安装、版本、自启及端口归属验证及凭据配置 | `install_mysqld_exporter`、`manage_mysql_exporter` |
 | `monitor_ops/redis_exporter.py` | redis-exporter 发行清单校验、安装、密码文件属主与权限核验、版本、自启与端口归属复查 | `install_redis_exporter`、`manage_redis_exporter` |
-| `monitor_ops/__init__.py` | Exporter 发行包路径、解压与版本校验、启动端口复查 | `exporter_package`、`unpack_exporter`、`check_start_port` |
+| `monitor_ops/__init__.py` | 监控安装架构预检、Exporter 发行包路径、解压与版本校验、启动端口复查 | `require_amd64`、`exporter_package`、`unpack_exporter`、`check_start_port` |
 
 ### `software_ops/`：软件管理
 
@@ -154,11 +154,11 @@
 | `server_check/main.py` | 执行 CLI 巡检、汇总主机结果与风险、并发发布独立报告并限制 POSIX 文件权限 | `CHECK_HANDLERS`、`inspect_server`、`choose_report_path`、`run` |
 | `server_check/common.py` | 内置及外部巡检配置加载、缺失回退、值校验和检查状态判定 | `DEFAULT_CONFIG`、`load_config`、`valid_service_state` |
 | `server_check/server_info.py` | 主机基础信息 | `server_info` |
-| `server_check/server_resources.py` | CPU、内存、磁盘、Swap 与进程名及资源占用排行 | `system_resources` |
+| `server_check/server_resources.py` | CPU、内存、多文件系统磁盘使用率、Swap 与进程名及资源占用排行 | `system_resources` |
 | `server_check/security.py` | 安全配置检查 | `security_info` |
 | `server_check/services.py` | systemd 服务状态及候选名称校验 | `service_status` |
 | `server_check/network.py` | 网络和监听端口 | `network_info` |
-| `server_check/docker.py` | Docker 状态和容器信息 | `docker_status` |
+| `server_check/docker.py` | Docker 默认上下文的容器状态与资源使用情况 | `docker_status` |
 | `server_check/supervisor.py` | Supervisor 状态 | `supervisor_status` |
 | `server_check/error_logs.py` | journal 和日志文件错误汇总、敏感片段过滤 | `log_error` |
 | `server_check/monitors.py` | 监控服务状态 | `monitors` |
@@ -169,14 +169,14 @@
 
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
-| `utils/ssh_utils.py` | SSH 主机信任、连接目标标识、直连与跳板机认证、连接超时、命令预览和执行结果检查，支持标准输入及分流读取 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live`、`change_preview`、`check_result` |
-| `utils/file_utils.py` | 内置模板定位、发行摘要、缓存与压缩包校验、下载、流式上传、目标预检、摘要校验、分步确认独占新建与同目录配置原子替换、远端文件比较和版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `CONFIG_DIR`、`download_file`、`download_and_upload`、`check_upload_target`、`prepare_config`、`upload_file`、`upload_text`、`format_systemd_env_value`、`upload_file_with_vars`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
+| `utils/ssh_utils.py` | SSH 主机信任、连接目标标识、直连与跳板机认证、连接超时、Paramiko 通道执行、命令预览和结果检查，支持标准输入及分流读取 | `ssh_connect`、`close_ssh_client`、`run_command`、`run_command_live`、`change_preview`、`check_result` |
+| `utils/file_utils.py` | 内置模板定位、发行摘要、缓存与压缩包校验、下载及取消状态返回、流式上传、目标预检、摘要校验、分步确认独占新建与同目录配置原子替换、忽略空行的配置差异比较和正式版本/EOL 查询；Oracle MySQL 8.0 发布记录按正式发布日期筛选公开稳定版本，无匹配时返回失败，不回退到页面最大版本号 | `CONFIG_DIR`、`download_file`、`download_and_upload`、`check_upload_target`、`prepare_config`、`upload_file`、`upload_text`、`format_systemd_env_value`、`upload_file_with_vars`、`remote_download_or_upload`、`compare_file_content`、`get_stable_version`、`get_eol_date` |
 | `utils/linux_distro.py` | 解析 `/etc/os-release`，按发行版和版本映射 RPM 系列；Anolis OS/OpenCloudOS 7/8 对应 EL7/8，Alibaba Cloud Linux 2/3 对应 EL7/8，不依赖 ID_LIKE 放行 | `_parse_os_release`、`get_linux_distribution` |
 | `utils/software_check.py` | 安装版本、systemd 加载与自启状态、进程及端口归属检查 | `check_software_started`、`verify_unit`、`verify_enabled`、`verify_started`、`verify_version` |
 | `utils/server_utils.py` | IP 地址与 TCP 端口校验、监听与进程查询命令 | `is_valid_ip`、`tcp_port`、`listen_query` |
-| `utils/menu_runner.py` | 共享菜单循环、操作分发、终端异常提示和批量失败汇总；支持无主机无参调用、逐主机调用和整组调用，`clients=None` 表示无主机操作 | `run_menu` |
+| `utils/menu_runner.py` | 共享菜单循环、操作分发、终端异常提示，按显式失败返回值和异常汇总批量结果；支持无主机无参调用、逐主机调用和整组调用，`clients=None` 表示无主机操作 | `run_menu` |
 | `utils/choice.py` | 支持中断取消的确认和菜单选择 | `confirm_yes_no`、`menu_choice` |
-| `utils/output.py` | CLI 输出缓冲、复合敏感字段和多行日志过滤、线程内错误计数和状态输出；信息、成功、警告、错误函数支持通过 `log_output=False` 仅输出终端，默认仍写日志 | `error_count`、`buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
+| `utils/output.py` | CLI 输出缓冲、复合敏感字段和多行日志过滤、状态输出；信息、成功、警告、错误函数支持通过 `log_output=False` 仅输出终端，默认仍写日志 | `buffer_output`、`log`、`print_info`、`print_success`、`print_warning`、`print_error`、`print_header`、`print_step` |
 | `utils/__init__.py` | 包标识 | 无公开入口 |
 
 ## 配置、部署和文档文件
@@ -192,12 +192,12 @@
 | `config/prometheus/` | Prometheus、node、MySQL、Redis exporter 配置和 service 模板 |
 | `config/redis/` | Redis systemd service 模板 |
 | `config/supervisor/` | Supervisor 本机监听配置、service 和程序 ini 模板 |
-| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 主机选择与批量结果、防火墙、云 DNS、共享输出、资源打包、巡检汇总、挂载预检、SSH 与配置写入、公共接口、Exporter 安装流程及各阶段验收范围 |
+| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 批量结果、防火墙、云 DNS、共享输出、资源打包、巡检与监控、磁盘初始化、Redis 和 MySQL 文件备份与恢复、SSH 与配置写入、版本选择和下载、Nginx 升级、Exporter 安装及验收范围 |
 | `docs/workflows/server-init.md` | 独立服务器初始化流程；必要项、可选项、重复执行与验收要求，说明现有模块复用边界 |
 | `README.md` | 中文项目介绍、功能、环境、安装和使用说明 |
 | `README.en.md` | 英文项目说明 |
 | `LICENSE` | 木兰宽松许可证，第 2 版 |
-| `monitor.html` | 独立监控页面资源，当前不属于 Python CLI 主入口 |
+| `monitor.html` | 独立监控页面，串行轮询接口并展示超时和检测结果 |
 
 ### `config/` 具体文件
 

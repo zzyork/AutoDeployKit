@@ -9,7 +9,7 @@ from utils.software_check import verify_enabled, verify_started, verify_unit
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live, check_result
 from utils.server_utils import is_valid_ip, listen_query, tcp_port
-from monitor_ops import check_start_port, exporter_package, unpack_exporter
+from monitor_ops import require_amd64, check_start_port, exporter_package, unpack_exporter
 from utils.choice import confirm_yes_no
 
 
@@ -27,6 +27,7 @@ def install_mysqld_exporter(client: SSHClient) -> bool | None:
         print_warning("→ 已跳过安装")
         return None
 
+    require_amd64(run_command(client, 'uname -m'))
     status, stable_version = get_stable_version("https://api.github.com/repos/prometheus/mysqld_exporter/tags?page=1&per_page=5")
     if status != 0:
         print_error("✗ 获取mysqld_exporter最新版本失败，无法继续安装")
@@ -43,8 +44,9 @@ def install_mysqld_exporter(client: SSHClient) -> bool | None:
     url, local_path, remote_path, commands = exporter_package(
         'prometheus/mysqld_exporter', stable_version, archive, INSTALL_DIR
     )
-    if not remote_download_or_upload(client, url, local_path, remote_path, manifest='sha256sums.txt'):
-        return None
+    downloaded = remote_download_or_upload(client, url, local_path, remote_path, manifest='sha256sums.txt')
+    if not downloaded:
+        return downloaded
 
     unpack_exporter(
         client, commands, f'{INSTALL_DIR}/mysqld_exporter', stable_version, run_command_live, run_command

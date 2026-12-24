@@ -111,7 +111,7 @@ def install_jdk(client, major_version):
     package = get_foojay_jdk_package(major_version)
     if not package:
         print_error(f"未找到JDK{major_version}的稳定版本信息")
-        return None
+        return False
     stable_version = package["version"]
     print_info(f"JDK{major_version}最新稳定版为：{stable_version} ({package['distribution']})")
     if not confirm_yes_no(f"是否安装JDK{major_version}？", default=False):
@@ -125,14 +125,14 @@ def install_jdk(client, major_version):
     install_path = install_path.strip().replace("\\", "/")
     if not install_path.startswith("/"):
         print_error("安装目录必须是绝对路径")
-        return None
+        return False
 
     print_info(f"开始安装JDK{major_version} " + stable_version + "......\n")
     print_success(f"JDK{major_version}将安装到: " + install_path + "\n")
 
     if check_result(run_command(client, f"test -e {shlex.quote(install_path)}"), (0, 1))[2] == 0:
         print_error("安装目录已存在，请更换目录或手动处理后重试：" + install_path)
-        return None
+        return False
 
     print_info("开始下载二进制包")
     url = package["url"]
@@ -147,7 +147,7 @@ def install_jdk(client, major_version):
     except RuntimeError as e:
         print_error(f"本地下载或上传失败，中止安装: {e}")
         print_warning("返回上一级菜单\n")
-        return None
+        return False
     
 
     cmds = [
@@ -160,7 +160,7 @@ def install_jdk(client, major_version):
         if cmd_status != 0:
             print_error(f"\n命令执行失败: {cmd}")
             print_warning("中止当前操作，返回上一级菜单\n")
-            return None
+            return False
 
     current_version = get_current_jdk_version(client, install_path.rstrip('/') + '/bin/java')
     actual = current_version.removeprefix('1.').replace('_', '.')

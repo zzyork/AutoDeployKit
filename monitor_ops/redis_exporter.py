@@ -11,7 +11,7 @@ from utils.output import print_info, print_error, print_success
 from utils.ssh_utils import run_command, run_command_live, check_result, change_preview
 from utils.server_utils import is_valid_ip, listen_query, tcp_port
 from utils.software_check import verify_enabled, verify_started, verify_unit
-from monitor_ops import exporter_package, unpack_exporter
+from monitor_ops import require_amd64, exporter_package, unpack_exporter
 from utils.choice import confirm_yes_no
 
 
@@ -32,6 +32,7 @@ def install_redis_exporter(client: SSHClient) -> bool | None:
     if code == 0:
         print_info(f'redis_exporter 已安装：{out or err}')
         return
+    require_amd64(run_command(client, 'uname -m'))
     status, version = get_stable_version('https://api.github.com/repos/oliver006/redis_exporter/tags?page=1&per_page=5')
     if status or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
         print_error('无法确定 redis_exporter 稳定版')
@@ -74,8 +75,9 @@ def install_redis_exporter(client: SSHClient) -> bool | None:
                               f'REDIS_PASSWORD=<已隐藏>\n{target}\n{unit}', *commands, *actions), log_output=False)
     if not confirm_yes_no('确认安装并启动 redis_exporter？', default=False):
         return
-    if not remote_download_or_upload(client, url, local_path, package, manifest='sha256sums.txt'):
-        return False
+    downloaded = remote_download_or_upload(client, url, local_path, package, manifest='sha256sums.txt')
+    if not downloaded:
+        return downloaded
     unpack_exporter(
         client, commands, f'{INSTALL_DIR}/redis_exporter', version, run_command_live, run_command
     )

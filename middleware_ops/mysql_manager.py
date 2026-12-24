@@ -96,8 +96,9 @@ def install_mysql(client, version=None):
     print_info(change_preview(client, f'下载 {url} 到 {package}，创建专用目录并安装', *commands))
     if not confirm_yes_no('确认安装？', default=False):
         return
-    if not remote_download_or_upload(client, url, os.path.join('packages', archive), package):
-        return False
+    downloaded = remote_download_or_upload(client, url, os.path.join('packages', archive), package)
+    if not downloaded:
+        return downloaded
     _check_install_dirs(client, paths)
     _require_offline(client)
     for command in commands:
@@ -275,6 +276,7 @@ def backup_mysql(client):
         return info
     except Exception as exc:
         print_error(f'MySQL 备份失败 {exc}', log_output=False)
+        return False
 
 
 def list_mysql_backups(client):
@@ -290,7 +292,7 @@ def list_mysql_backups(client):
         return dirs
     except Exception as exc:
         print_error(f'读取 MySQL 备份失败 {exc}', log_output=False)
-        return []
+        return False
 
 
 def _require_offline(client):
@@ -314,7 +316,7 @@ def _restore_mysql(client, info, files):
 def rollback_mysql(client):
     dirs = list_mysql_backups(client)
     if not dirs:
-        return
+        return dirs
     choice = menu_choice('选择备份编号（0 取消）', valid_choices=[str(i) for i in range(len(dirs) + 1)], default='0')
     if choice == '0':
         return
@@ -332,7 +334,7 @@ def rollback_mysql(client):
         print_warning('先备份当前文件，供中途失败时恢复')
         original = backup_mysql(client)
         if not original:
-            return
+            return original
         for label, info in [('恢复', target), ('失败后还原', original)]:
             print_info(f"{label} MySQL {info['version']}")
             for name, path in files.items():
@@ -352,10 +354,11 @@ def rollback_mysql(client):
             _require_offline(client)
             _restore_mysql(client, original, files)
             print_warning('已还原操作前的文件')
-            return
+            return False
         print_success('所选文件已恢复并校验。服务仍需人工核查版本、依赖和配置后启动。')
     except (Exception, KeyboardInterrupt) as exc:
         print_error(f'MySQL 文件恢复未完成，请检查当前文件和备份 {exc}', log_output=False)
+        return False
 
 
 def manage_mysql(client):
@@ -412,11 +415,14 @@ def manage_mysql(client):
             if choice == "1":
                 print_warning("MySQL 升级暂未实现", log_output=False)
             elif choice == "2":
-                backup_mysql(client)
+                if backup_mysql(client) is False:
+                    return False
             elif choice == "3":
-                rollback_mysql(client)
+                if rollback_mysql(client) is False:
+                    return False
             elif choice == "4":
-                list_mysql_backups(client)
+                if list_mysql_backups(client) is False:
+                    return False
             elif choice == "0":
                 break
             else:

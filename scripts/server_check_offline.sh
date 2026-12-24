@@ -203,7 +203,11 @@ collect_system_resources() {
   if [[ -z "$top_cpu" || -z "$top_mem" ]]; then
     add_alert '进程资源采集失败'
   fi
-  disks_usage="$(df -hT 2>/dev/null | awk '$2 ~ /^(ext4|xfs)$/ || NR==1 {print $7,$3,$4,$5,$6}')"
+  if ! disks_usage="$(df -h -x tmpfs -x devtmpfs -x squashfs --output=size,used,avail,pcent,target 2>/dev/null)" || [[ "$disks_usage" != *$'\n'* ]]; then
+    add_alert "⚠️ **磁盘使用率：** 查询失败或缺少数据"
+    disks_usage=""
+  fi
+  disks_usage="${disks_usage#*$'\n'}"
 
   if is_critical_usage "$cpu_usage" "$CPU_CRITICAL"; then
     add_alert "🔴 **CPU 使用率：** ${cpu_usage}"
@@ -247,8 +251,8 @@ ${top_mem:-无}
 | --- | --- | --- | --- | --- |
 EOF
 
-  while read -r mount size used avail use_percent; do
-    [[ -z "${mount:-}" || "$mount" == "Mounted" || "$mount" == "挂载点" ]] && continue
+  while read -r size used avail use_percent mount; do
+    [[ -z "$mount" ]] && continue
     local disk_mark=""
     disk_mark="$(mark_usage "$use_percent" "$DISK_WARNING" "$DISK_CRITICAL")"
     if is_critical_usage "$use_percent" "$DISK_CRITICAL"; then
@@ -412,35 +416,8 @@ EOF
     return
   fi
 
-  local context containers stats
-  context="$(docker context show 2>&1)"
-  if [[ $? -ne 0 ]]; then
-    add_alert "⚠️ **Docker Context：** 查询失败，跳过容器巡检"
-    append_body <<EOF
-Docker context 查询失败，跳过容器巡检。
-
-\`\`\`text
-${context}
-\`\`\`
-
----
-
-EOF
-    return
-  fi
-
-  if [[ "$context" != "default" ]]; then
-    add_alert "⚠️ **Docker Context：** 当前为 ${context}，离线脚本不会自动切换 context，容器巡检已跳过"
-    append_body <<EOF
-当前 Docker context 为 \`${context}\`，离线脚本不会自动切换到 \`default\`，跳过容器巡检。
-
----
-
-EOF
-    return
-  fi
-
-  containers="$(docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' 2>&1)"
+  local containers stats
+  containers="$(docker --context default ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' 2>&1)"
   if [[ $? -ne 0 ]]; then
     add_alert "⚠️ **Docker 容器状态：** docker ps 查询失败"
   else
@@ -451,7 +428,7 @@ EOF
       fi
     done <<< "$containers"
   fi
-  stats="$(docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}' 2>&1 || true)"
+  stats="$(docker --context default stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}' 2>&1)" || add_alert "⚠️ **Docker 资源占用：** docker stats 查询失败"
 
   append_body <<EOF
 ### 容器列表

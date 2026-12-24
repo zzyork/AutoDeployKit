@@ -253,36 +253,20 @@ def run_command(
         status = stdout.channel.recv_exit_status()
         return output.strip() if strip_output else output, error, status
 
-    channel = None
+    transport = client.get_transport()
+    if transport is None:
+        raise RuntimeError('SSH transport 不可用')
+    channel = transport.open_session(timeout=_remaining(deadline))
     try:
-        # Paramiko 的命令确认与退出码等待不受 socket 超时约束，先取得通道以便关闭。
-        if isinstance(client, paramiko.SSHClient):
-            transport = client.get_transport()
-            if transport is None:
-                raise RuntimeError('SSH transport 不可用')
-            channel = transport.open_session(timeout=_remaining(deadline))
-            channel.settimeout(_remaining(deadline))
-            _background(channel.exec_command, full_command).result(_remaining(deadline))
-            streams = (channel.makefile_stdin('wb'), channel.makefile('rb'), channel.makefile_stderr('rb'))
-        else:
-            # 兼容只实现 exec_command 的客户端。
-            opening = _background(lambda: client.exec_command(full_command, timeout=_remaining(deadline)))
-            try:
-                streams = opening.result(_remaining(deadline))
-            except TimeoutError:
-                def close_late(future):
-                    if future.exception() is None:
-                        future.result()[1].channel.close()
-
-                opening.add_done_callback(close_late)
-                raise
-            channel = streams[1].channel
+        channel.settimeout(_remaining(deadline))
+        # 命令确认与退出码等待不受 socket 超时约束。
+        _background(channel.exec_command, full_command).result(_remaining(deadline))
+        streams = (channel.makefile_stdin('wb'), channel.makefile('rb'), channel.makefile_stderr('rb'))
         return _background(execute, *streams).result(_remaining(deadline))
     except TimeoutError as exc:
         raise TimeoutError('远程命令等待超时') from exc
     finally:
-        if channel is not None:
-            channel.close()
+        channel.close()
 
 
 def run_command_live(

@@ -54,7 +54,7 @@ def install_supervisor(client):
             if cmd_status != 0:
                 print_error(f"命令执行失败: {cmd}")
                 print_warning("中止当前操作，返回上一级菜单")
-                return
+                return False
 
         choice = 'n'
         if confirm_yes_no("是否自动配置 supervisord.conf 文件？", default=False):
@@ -131,7 +131,7 @@ def install_supervisor(client):
                     detail = "\n".join(text for text in (check["stdout"], check["stderr"]) if text)
                     print_info(f"{name}（退出码 {check['exit_code']}）：\n{detail or '未返回检测证据'}", log_output=False)
                 print_warning("软件已安装，但启动未确认成功；请检查服务配置和日志")
-                return
+                return False
             if choice == 'y':
                 verify_started(client, 'supervisord', (9001,))
             print_success("Supervisord服务已通过启动状态检测\n")

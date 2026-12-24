@@ -35,8 +35,9 @@ def install_docker(client):
     url = f'https://download.docker.com/linux/static/stable/x86_64/{filename}'
     local_path = os.path.join('packages', filename)
     remote_path = '/usr/local/src/' + filename
-    if not remote_download_or_upload(client, url, local_path, remote_path):
-        return
+    downloaded = remote_download_or_upload(client, url, local_path, remote_path)
+    if not downloaded:
+        return downloaded
 
     directory = '/usr/local/src/docker-' + stable_version
     cmds = [
@@ -106,8 +107,9 @@ def install_docker_compose(client):
     local_path = os.path.join('packages', filename)
     remote_path = '/usr/local/src/' + filename
 
-    if not remote_download_or_upload(client, url, local_path, remote_path, manifest='checksums.txt'):
-        return
+    downloaded = remote_download_or_upload(client, url, local_path, remote_path, manifest='checksums.txt')
+    if not downloaded:
+        return downloaded
 
     target = '/usr/local/bin/docker-compose'
     check_result(run_command_live(client, f'cp {remote_path} {target}'))

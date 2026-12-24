@@ -7,7 +7,7 @@ from utils.file_utils import CONFIG_DIR, get_stable_version, upload_file_with_va
 from utils.software_check import verify_enabled, verify_started, verify_unit
 from utils.output import print_info, print_error, print_warning, print_success
 from utils.ssh_utils import run_command, run_command_live, check_result
-from monitor_ops import check_start_port, exporter_package, unpack_exporter
+from monitor_ops import require_amd64, check_start_port, exporter_package, unpack_exporter
 from utils.choice import confirm_yes_no
 from utils.server_utils import listen_query, tcp_port
 
@@ -59,6 +59,7 @@ def install_node_exporter(client: SSHClient) -> bool | None:
             if not confirm_yes_no(f'是否另行安装到 {INSTALL_DIR}？', default=False):
                 return
 
+        require_amd64(run_command(client, 'uname -m'))
         status, stable_version = get_stable_version(
             'https://api.github.com/repos/prometheus/node_exporter/tags?page=1&per_page=5')
         if status != 0:
@@ -72,8 +73,9 @@ def install_node_exporter(client: SSHClient) -> bool | None:
         url, local_path, remote_path, commands = exporter_package(
             'prometheus/node_exporter', stable_version, archive, INSTALL_DIR
         )
-        if not remote_download_or_upload(client, url, local_path, remote_path, manifest='sha256sums.txt', wget_args=("--tries=3",)):
-            return None
+        downloaded = remote_download_or_upload(client, url, local_path, remote_path, manifest='sha256sums.txt')
+        if not downloaded:
+            return downloaded
         unpack_exporter(
             client, commands, f'{INSTALL_DIR}/node_exporter', stable_version, run_command_live, run_command
         )

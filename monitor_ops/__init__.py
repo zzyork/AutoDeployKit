@@ -8,6 +8,12 @@ from utils.software_check import verify_version
 from utils.ssh_utils import check_result
 
 
+def require_amd64(result: tuple[str, str, int]) -> None:
+    arch = check_result(result)[0].strip()
+    if arch not in ('x86_64', 'amd64'):
+        raise RuntimeError(f'监控安装包仅支持 amd64，目标架构：{arch or "未知"}')
+
+
 def exporter_package(
     repository: str, version: str, archive: str, install_dir: str
 ) -> tuple[str, str, str, tuple[str, str]]:

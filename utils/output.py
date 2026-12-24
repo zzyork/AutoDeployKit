@@ -86,13 +86,7 @@ def print_success(msg: object, *, log_output: bool = True) -> None:
 def print_warning(msg: object, *, log_output: bool = True) -> None:
     _status(msg, "WARNING", "⚠️  " + Fore.YELLOW, log_output)
 
-def error_count() -> int:
-    # 旧菜单操作可能仅调用 print_error 后返回 None。
-    return getattr(_output_state, 'errors', 0)
-
-
 def print_error(msg: object, *, log_output: bool = True) -> None:
-    _output_state.errors = error_count() + 1
     _status(msg, "ERROR", "❌ " + Fore.RED, log_output)
 
 def print_header(msg: object) -> None:
