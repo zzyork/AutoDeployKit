@@ -26,7 +26,7 @@
 | `config/` | 配置模板 | 随 Wheel 分发的 Linux、Docker、MySQL、Nginx、Prometheus 等服务模板 |
 | `scripts/` | 运维脚本 | 离线巡检、漏洞检查和 pip 引导 |
 | `docs/` | 项目文档 | 文件索引、系统设计和专项流程 |
-| `docs/workflows/` | Agent 流程文档 | 服务器初始化的前置检查、变更确认、分步执行和验收 |
+| `docs/workflows/` | Agent 流程文档 | 服务器初始化、应用首次部署与上线验收 |
 
 ## 根目录文件
 
@@ -192,8 +192,11 @@
 | `config/prometheus/` | Prometheus、node、MySQL、Redis exporter 配置和 service 模板 |
 | `config/redis/` | Redis systemd service 模板 |
 | `config/supervisor/` | Supervisor 本机监听配置、service 和程序 ini 模板 |
-| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 批量结果、防火墙、云 DNS、共享输出、资源打包、巡检与监控、磁盘初始化、Redis 和 MySQL 文件备份与恢复、SSH 与配置写入、版本选择和下载、Nginx 升级、Exporter 安装及验收范围 |
+| `docs/SYSTEM_DESIGN.md` | 系统架构、CLI 批量结果、防火墙、云 DNS、共享输出、资源打包、巡检与监控、磁盘初始化、Redis 和 MySQL 文件备份与恢复、SSH 与配置写入、版本选择和下载、Nginx 升级、Exporter 安装、应用首次上线及验收范围 |
 | `docs/workflows/server-init.md` | 独立服务器初始化流程；必要项、可选项、重复执行与验收要求，说明现有模块复用边界 |
+| `docs/workflows/app-deploy.md` | 应用首次上线总流程、分层验收和分阶段实施方案 |
+| `docs/workflows/java-deploy.md` | Java 配置确认、前台测试、Supervisor 托管及接口转发 |
+| `docs/workflows/frontend-deploy.md` | 前端构建信息、静态资源映射和浏览器验收 |
 | `README.md` | 中文项目介绍、功能、环境、安装和使用说明 |
 | `README.en.md` | 英文项目说明 |
 | `LICENSE` | 木兰宽松许可证，第 2 版 |
