@@ -4,7 +4,7 @@ import ipaddress
 import json
 import re
 from dataclasses import replace
-from typing import Callable, Optional
+from typing import Callable, Optional, TypeVar
 
 from rich.console import Console
 from rich.table import Table
@@ -17,20 +17,26 @@ from .dns_providers import AlibabaDNS, CloudError, DNSProvider, HuaweiDNS, Recor
 # 表格和菜单使用 Rich；状态提示复用共享函数并关闭日志，避免持久化真实解析数据。
 console = Console(markup=False, highlight=False)
 RECORD_TYPES = {"A", "AAAA", "CNAME", "MX", "TXT", "CAA", "SRV", "NS"}
+T = TypeVar("T")
 
 
-def _ask(prompt: str, default: Optional[str] = None) -> str:
-    suffix = f" [{default}]" if default is not None else ""
-    value = input(prompt + suffix + ": ").strip()
-    if not value and default is not None:
-        return default
-    if not value:
-        raise ValueError("输入不能为空，已取消本次操作。")
-    return value
+def _ask(prompt: str, parse: Callable[[str], T], default: Optional[str] = None) -> T:
+    suffix = f" [{default}]" if default else ""
+    while True:
+        value = input(prompt + suffix + ": ").strip() or default
+        try:
+            if value is None:
+                raise ValueError("输入不能为空。")
+            return parse(value)
+        except ValueError as exc:
+            print_warning(f"{exc} 请重新输入。", log_output=False)
 
 
 def _dns_name(value: str, *, record: bool = False) -> str:
-    name = value.removesuffix(".").encode("idna").decode("ascii").lower()
+    try:
+        name = value.removesuffix(".").encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        raise ValueError("域名标签无效，请检查连续的点或过长的标签。") from None
     if not name or len(name) > 253:
         raise ValueError("域名长度无效。")
     for index, label in enumerate(name.split(".")):
@@ -59,6 +65,8 @@ def full_name(zone: Zone, name: str) -> str:
 
 
 def _integer(value: str, maximum: int, minimum: int = 0) -> int:
+    if not re.fullmatch(r"[0-9]+", value):
+        raise ValueError("请输入十进制整数。")
     try:
         number = int(value)
     except ValueError:
@@ -68,19 +76,43 @@ def _integer(value: str, maximum: int, minimum: int = 0) -> int:
     return number
 
 
-def validate_record(provider: DNSProvider, zone: Zone, record: Record) -> None:
-    if record.type not in RECORD_TYPES:
+def _record_type(value: str) -> str:
+    if value not in RECORD_TYPES:
         raise ValueError("当前仅支持编辑 A、AAAA、CNAME、MX、TXT、CAA、SRV、NS 记录。")
-    full_name(zone, record.name)
+    return value
+
+
+def _line(provider: DNSProvider, value: str) -> str:
+    if not value or not value.isprintable():
+        raise ValueError("解析线路不能为空或包含控制字符。")
+    if not isinstance(provider, TencentDNS) and not re.fullmatch(r"[a-zA-Z0-9_-]+", value):
+        raise ValueError("线路 ID 只能包含字母、数字、下划线和连字符。")
+    return value
+
+
+def _ttl(provider: DNSProvider, value: str) -> int:
     maximum = 604800 if isinstance(provider, TencentDNS) else 2147483647
-    _integer(str(record.ttl), maximum, 1)
-    if record.type == "MX" and isinstance(provider, AlibabaDNS):
-        _integer(str(record.priority), 50, 1)
-    else:
-        _integer(str(record.priority), 65535)
-    if not record.values or (not provider.multiple_values and len(record.values) != 1):
+    return _integer(value, maximum, 1)
+
+
+def _priority(provider: DNSProvider, record_type: str, value: str) -> int:
+    if record_type == "MX" and isinstance(provider, AlibabaDNS):
+        return _integer(value, 50, 1)
+    return _integer(value, 65535)
+
+
+def validate_record(provider: DNSProvider, zone: Zone, record: Record) -> None:
+    _record_type(record.type)
+    full_name(zone, record.name)
+    _ttl(provider, str(record.ttl))
+    _priority(provider, record.type, str(record.priority))
+    _validate_values(provider, record, record.values)
+
+
+def _validate_values(provider: DNSProvider, record: Record, values: tuple[str, ...]) -> None:
+    if not values or (not provider.multiple_values and len(values) != 1):
         raise ValueError("该厂商的单条记录只能填写一个值；华为云记录集支持多值。")
-    for value in record.values:
+    for value in values:
         if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
             raise ValueError("记录值不能为空或包含控制字符。")
         if record.type in {"A", "AAAA"}:
@@ -152,48 +184,68 @@ def _show_records(records: list[Record], title: str, *, multiple_values: bool = 
 
 def _read_record(provider: DNSProvider, zone: Zone, old: Optional[Record] = None) -> Record:
     if old is None:
-        name = _ask("主机记录（@、www、*.test 或以点结尾的完整域名）")
-        fqdn = full_name(zone, name)
+        fqdn = _ask(
+            "主机记录（@、www、*.test 或以点结尾的完整域名）", lambda s: full_name(zone, s)
+        )
+        domain = _dns_name(zone.name)
         if provider.multiple_values:
             name = fqdn + "."
         else:
-            domain = _dns_name(zone.name)
             name = "@" if fqdn == domain else fqdn[: -(len(domain) + 1)]
-        record_type = _ask("记录类型（A/AAAA/CNAME/MX/TXT/CAA/SRV/NS）", "A").upper()
-        line = _ask("解析线路（腾讯云填线路名称，其他厂商填线路 ID）", provider.default_line)
+
+        def parse_type(value: str) -> str:
+            if value.upper() == "NS" and fqdn == domain:
+                raise ValueError("根域 NS 记录受到保护。")
+            return _record_type(value.upper())
+
+        record_type = _ask("记录类型（A/AAAA/CNAME/MX/TXT/CAA/SRV/NS）", parse_type, "A")
+        line = _ask(
+            "解析线路（腾讯云填线路名称，其他厂商填线路 ID）",
+            lambda s: _line(provider, s),
+            provider.default_line,
+        )
         record = Record("", name, record_type, (), 600, line, priority=10)
     else:
         record = old
         print_info("修改记录值和 TTL；主机记录、类型、线路及其他属性保持当前值。", log_output=False)
 
-    if record.type not in RECORD_TYPES:
-        raise ValueError("该类型目前只支持查看，请在厂商控制台编辑。")
+    _record_type(record.type)
+
+    values: list[str] = []
+
+    def parse_value(value: str) -> str:
+        if not value and provider.multiple_values:
+            if not values:
+                _validate_values(provider, record, record.values)
+            return ""
+        _validate_values(provider, record, (value,))
+        if provider.multiple_values and record.type == "TXT" and not value.startswith('"'):
+            return json.dumps(value, ensure_ascii=False)
+        return value
+
     if provider.multiple_values:
         print_warning(
-            "华为云按整个记录集修改：输入完整值列表，每行一个，空行结束；首行留空保留原值。",
+            "华为云按整个记录集写入，每行一个值，空行结束。"
+            + ("首行留空保留原值。" if record.values else "至少输入一个值。"),
             log_output=False,
         )
         if record.type == "MX":
             print_info("每行格式：10 mail.example.com.", log_output=False)
-        values = []
         while True:
-            value = input("记录值: ").strip()
+            value = _ask("记录值", parse_value, "" if values or record.values else None)
             if not value:
                 break
-            if record.type == "TXT" and not value.startswith('"'):
-                value = json.dumps(value, ensure_ascii=False)
             values.append(value)
         new_values = tuple(values) if values else record.values
     else:
         if record.type == "MX":
             print_info("记录值只填邮件服务器域名，优先级单独填写。", log_output=False)
-        new_values = (_ask("记录值", record.values[0] if record.values else None),)
+        new_values = (_ask("记录值", parse_value, record.values[0] if record.values else None),)
 
-    ttl = _integer(_ask("TTL（秒）", str(record.ttl)), 2147483647, 1)
+    ttl = _ask("TTL（秒）", lambda s: _ttl(provider, s), str(record.ttl))
     priority = record.priority
     if record.type == "MX" and not provider.multiple_values:
-        maximum, minimum = (50, 1) if isinstance(provider, AlibabaDNS) else (65535, 0)
-        priority = _integer(_ask("MX 优先级", str(priority)), maximum, minimum)
+        priority = _ask("MX 优先级", lambda s: _priority(provider, record.type, s), str(priority))
     updated = replace(record, values=new_values, ttl=ttl, priority=priority)
     validate_record(provider, zone, updated)
     return updated
@@ -249,7 +301,7 @@ def _manage_zone(provider: DNSProvider, zone: Zone) -> None:
         if choice == "2":
             change_record(provider, zone, "create")
         elif records:
-            index = _integer(_ask("要操作的记录序号（0 取消）"), len(records))
+            index = _ask("要操作的记录序号（0 取消）", lambda s: _integer(s, len(records)))
             if index:
                 change_record(
                     provider, zone, "update" if choice == "3" else "delete", records[index - 1]
@@ -286,7 +338,7 @@ def manage_dns() -> None:
             if not zones:
                 print_warning("当前查询范围内没有可见的公网域名。", log_output=False)
                 break
-            index = _integer(_ask("域名序号（0 返回厂商选择）"), len(zones))
+            index = _ask("域名序号（0 返回厂商选择）", lambda s: _integer(s, len(zones)))
             if not index:
                 break
             _manage_zone(provider, zones[index - 1])

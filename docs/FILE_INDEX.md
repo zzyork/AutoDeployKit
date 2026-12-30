@@ -95,7 +95,7 @@
 | 文件 | 模块职责 | 关键符号 |
 | --- | --- | --- |
 | `cloud_ops/main.py` | 云服务菜单，启动时自动读取项目根目录 .env，已有环境变量优先；不依赖主机清单或 SSH，复用共享菜单及异常处理 | `operations`、`run` |
-| `cloud_ops/dns_manager.py` | 厂商和公网域名选择、记录展示、常用类型输入校验、变更预览确认、写前复查及系统记录保护；提示、警告、成功输出复用共享状态函数并关闭日志，表格保留 Rich | `manage_dns`、`change_record`、`validate_record`、`full_name`、`_guard` |
+| `cloud_ops/dns_manager.py` | 厂商和公网域名选择、记录展示、序号与记录字段逐项校验及原位重试、变更预览确认、写前复查及系统记录保护；提示、警告、成功输出复用共享状态函数并关闭日志，表格保留 Rich | `manage_dns`、`change_record`、`validate_record`、`full_name`、`_guard` |
 | `cloud_ops/dns_providers.py` | 官方 SDK 的腾讯云 DNSPod、阿里云 DNS、华为云 DNS 适配，域名/记录分页、环境凭据及临时令牌、缺失凭据时的 .env 配置提示、华为云企业项目范围、腾讯云 D 监控状态、单次写请求和错误脱敏 | `TencentDNS`、`AlibabaDNS`、`HuaweiDNS`、`DNSProvider`、`Zone`、`Record`、`CloudError`、`required_env`、`api_error` |
 | `cloud_ops/__init__.py` | 包标识 | 无公开入口 |
 
